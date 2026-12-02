@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
+import { InstallationGuidance } from "@/components/onboarding/InstallationGuidance";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useNavigate } from "react-router-dom";
 import { Cpu } from "lucide-react";
@@ -299,6 +300,10 @@ export function Settings() {
         {!status?.providers.length && !error && (
           <Card><CardContent className="pt-5 text-sm text-zinc-400">Loading registered providers…</CardContent></Card>
         )}
+      </div>
+
+      <div className="mt-6">
+        <InstallationGuidance compact />
       </div>
     </PageContainer>
   );
