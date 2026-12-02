@@ -3,6 +3,7 @@ import { createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, gen
 import os from 'node:os';
 import type { SecureCredentialStore } from '../../core/security/SecureCredentialStore';
 import { IPC_CHANNELS } from '../../shared/constants/events';
+import { validateAiModeSelection } from '../../shared/validation/aiModes';
 import { getMainWindow } from '../main/windowManager';
 
 const SESSION_PROFILE = '__veyra_platform__';
@@ -260,27 +261,60 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
     const stored = await readStored();
     if (!stored) throw new Error('Sign in to load your VEYRA account.');
     const session = await refreshIfNeeded(stored);
-    const paths = [
-      '/api/v1/auth/me',
-      '/api/v1/devices',
-      '/api/v1/entitlements',
-      '/api/v1/subscriptions/current',
-      '/api/v1/credits/balance',
-      '/api/v1/usage',
-    ];
-    const [profile, devices, entitlements, subscription, credits, usage] = await Promise.all(
-      paths.map((path) => request<Record<string, any>>(path, {}, session.accessToken)),
+    // Each endpoint degrades independently: a missing optional endpoint must
+    // never break sign-in or profile updates. The Platform remains authoritative.
+    const paths = {
+      profile: '/api/v1/auth/me',
+      devices: '/api/v1/devices',
+      entitlements: '/api/v1/entitlements',
+      subscription: '/api/v1/subscriptions/current',
+      credits: '/api/v1/credits/balance',
+      usage: '/api/v1/usage',
+      allowance: '/api/v1/usage/cloud-allowance',
+      usageState: '/api/v1/subscriptions/usage/state',
+      aiModes: '/api/v1/account/ai-modes',
+      providerCredentials: '/api/v1/providers/credentials',
+      region: '/api/v1/pricing/resolve',
+    } as const;
+    const keys = Object.keys(paths) as Array<keyof typeof paths>;
+    const settled = await Promise.allSettled(
+      keys.map((key) => request<Record<string, any>>(paths[key], {}, session.accessToken)),
     );
+    const data = {} as Record<keyof typeof paths, Record<string, any>>;
+    keys.forEach((key, index) => {
+      data[key] = settled[index].status === 'fulfilled' ? settled[index].value : {};
+    });
+
+    const devices = data.devices;
     const ownDevice = (devices.devices ?? []).find((device: any) => device.installationId === session.installationId);
+    const subscription = data.subscription.subscription ?? null;
+    const allowance = data.allowance;
+    const modes = data.aiModes.modes ?? null;
     return {
-      user: safeUser({ id: profile.profile?.id, email: profile.profile?.email, emailConfirmed: session.user.emailConfirmed }),
-      profile: profile.profile,
+      user: safeUser({ id: data.profile.profile?.id, email: data.profile.profile?.email, emailConfirmed: session.user.emailConfirmed }),
+      profile: data.profile.profile,
       devices: devices.devices ?? [],
       currentDevice: ownDevice ?? null,
-      entitlements: entitlements.entitlements ?? [],
-      subscription: subscription.subscription ?? null,
-      credits: credits.balance ?? null,
-      usage: usage.records ?? usage.usage ?? [],
+      entitlements: data.entitlements.entitlements ?? [],
+      subscription,
+      subscriptionTier: subscription?.planName ?? subscription?.plan?.name ?? null,
+      credits: data.credits.balance ?? null,
+      usage: data.usage.records ?? data.usage.usage ?? [],
+      allowance: allowance.limitCents !== undefined ? {
+        entitled: Boolean(allowance.entitled),
+        reason: typeof allowance.reason === 'string' ? allowance.reason : null,
+        limitCents: allowance.limitCents ?? null,
+        usedCents: allowance.usedCents ?? 0,
+        remainingCents: allowance.remainingCents ?? null,
+        percentUsed: allowance.percentUsed ?? null,
+        periodStart: allowance.periodStart ?? null,
+        periodEnd: allowance.periodEnd ?? null,
+      } : null,
+      usageState: data.usageState?.state ?? data.usageState?.usage ?? null,
+      aiModes: modes,
+      providerCredentialMetadata: data.providerCredentials.credentials ?? [],
+      billingCountry: data.region.country ?? null,
+      billingCurrency: data.region.currency ?? null,
       sessionExpiresAt: new Date(session.expiresAt).toISOString(),
       authorization: ownDevice ? (ownDevice.isRevoked ? 'revoked' : ownDevice.isAuthorized ? 'authorized' : 'pending') : 'not_registered',
     };
@@ -310,6 +344,19 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
     return { opened: true };
   };
 
+  const setAiModes = async (value: unknown) => {
+    const validation = validateAiModeSelection(value);
+    if (!validation.ok) throw new Error(`Invalid usage-mode combination: ${validation.code}`);
+    const stored = await readStored();
+    if (!stored) throw new Error('Sign in to change usage modes.');
+    const session = await refreshIfNeeded(stored);
+    return request<Record<string, any>>(
+      '/api/v1/account/ai-modes',
+      { method: 'PUT', body: JSON.stringify(value) },
+      session.accessToken,
+    );
+  };
+
   const handlers: Array<[string, (event: IpcMainInvokeEvent, ...args: any[]) => Promise<unknown>]> = [
     [IPC_CHANNELS.PLATFORM_GET_STATE, async (event) => { assertMainWindow(event); return getState(); }],
     [IPC_CHANNELS.PLATFORM_SIGN_IN, async (event, email, password) => { assertMainWindow(event); return signIn(email, password); }],
@@ -324,6 +371,7 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
     [IPC_CHANNELS.PLATFORM_REGISTER_DEVICE, async (event) => { assertMainWindow(event); return registerDevice(); }],
     [IPC_CHANNELS.PLATFORM_REFRESH_ACCOUNT, async (event) => { assertMainWindow(event); return refreshAccount(); }],
     [IPC_CHANNELS.PLATFORM_UPDATE_PROFILE, async (event, profile) => { assertMainWindow(event); return updateProfile(profile); }],
+    [IPC_CHANNELS.PLATFORM_SET_AI_MODES, async (event, modes) => { assertMainWindow(event); return setAiModes(modes); }],
     [IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, async (event, destination) => { assertMainWindow(event); return openWebsite(destination); }],
   ];
 

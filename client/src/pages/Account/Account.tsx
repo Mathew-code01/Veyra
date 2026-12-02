@@ -4,6 +4,22 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 
 type AccountSnapshot = Awaited<ReturnType<typeof window.veyra.platform.refreshAccount>>;
+type AiModes = { subscription: boolean; credits: boolean; byok: boolean; local: boolean };
+
+const MODE_PRESETS: Array<{ label: string; modes: AiModes }> = [
+  { label: "Subscription", modes: { subscription: true, credits: false, byok: false, local: false } },
+  { label: "Credits", modes: { subscription: false, credits: true, byok: false, local: false } },
+  { label: "BYOK", modes: { subscription: false, credits: false, byok: true, local: false } },
+  { label: "Local", modes: { subscription: false, credits: false, byok: false, local: true } },
+  { label: "Credits + BYOK", modes: { subscription: false, credits: true, byok: true, local: false } },
+  { label: "Credits + Local", modes: { subscription: false, credits: true, byok: false, local: true } },
+  { label: "BYOK + Local", modes: { subscription: false, credits: false, byok: true, local: true } },
+];
+
+function modeKey(modes: AiModes | null): string {
+  if (!modes) return "";
+  return `${modes.subscription}:${modes.credits}:${modes.byok}:${modes.local}`;
+}
 
 export function Account() {
   const [state, setState] = useState<{ authenticated: boolean; user?: { email: string }; secureStorageAvailable: boolean }>();
@@ -67,6 +83,16 @@ export function Account() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Profile update failed. Check your connection and try again."); }
     finally { setBusy(false); }
   };
+  const changeModes = async (modes: AiModes) => {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await window.veyra.platform.setAiModes(modes);
+      setMessage("Usage modes updated by VEYRA Platform.");
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not change usage modes.");
+    } finally { setBusy(false); }
+  };
   const openWebsite = async (destination: "account" | "billing") => {
     setError("");
     try { await window.veyra.platform.openWebsite(destination); }
@@ -81,6 +107,48 @@ export function Account() {
       <Card className="flex flex-wrap items-center justify-between gap-4 p-5"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-full bg-indigo-100 text-indigo-800">{snapshot?.user.email.slice(0, 1).toUpperCase() || "V"}</span><div><p className="text-xs text-slate-500">Signed in as</p><p className="font-semibold">{snapshot?.user.email}</p><p className="mt-1 text-xs text-slate-500">{snapshot?.user.emailConfirmed ? "Email verified" : "Email verification status unavailable"}</p></div></div><Button variant="outline" onClick={() => void signOut()} disabled={busy}><LogOut size={15} className="mr-2"/>Sign out</Button></Card>
       <Card className="p-5"><div className="mb-5 flex items-center gap-2 font-semibold"><UserRound size={17} className="text-indigo-700"/>Shared profile</div><p className="mb-4 text-sm text-slate-600">Changes save to VEYRA Platform and appear on the Website and Desktop.</p><form onSubmit={(event) => void saveProfile(event)} className="grid gap-4 sm:grid-cols-[1fr_220px_auto] sm:items-end"><label className="block text-sm font-medium">Display name<input maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"/></label><label className="block text-sm font-medium">Language<select value={locale} onChange={(event) => setLocale(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option></select></label><Button type="submit" disabled={busy}>Save profile</Button></form></Card>
       <section className="grid gap-4 md:grid-cols-2"><Card className="p-5"><div className="flex items-center gap-2 font-semibold"><Laptop size={17} className="text-indigo-700"/>This device</div><p className="mt-3 text-sm text-slate-600">{snapshot?.authorization === "authorized" ? "Authorized with VEYRA Platform" : snapshot?.authorization === "revoked" ? "This device has been revoked" : snapshot?.authorization === "pending" ? "Device registration is pending" : "This installation is not registered"}</p><Button className="mt-4" variant="outline" onClick={() => void registerDevice()} disabled={busy || snapshot?.authorization === "revoked"}>{snapshot?.currentDevice ? "Refresh device registration" : "Register this device"}</Button></Card><Card className="p-5"><div className="flex items-center gap-2 font-semibold"><CreditCard size={17} className="text-indigo-700"/>Subscription & credits</div><p className="mt-3 text-sm text-slate-600">{snapshot?.subscription ? String(snapshot.subscription.status ?? "Subscription found") : "No subscription record is available."}</p><p className="mt-1 text-sm text-slate-600">{snapshot?.credits ? `${(snapshot.credits.balanceCents / 100).toFixed(2)} ${snapshot.credits.currency} credit balance` : "Credit balance unavailable."}</p><Button className="mt-4" variant="outline" onClick={() => void openWebsite("billing")}><ExternalLink size={15} className="mr-2"/>Manage billing on Website</Button></Card></section>
+       <section className="grid gap-4 md:grid-cols-2">
+         <Card className="p-5">
+           <div className="flex items-center gap-2 font-semibold"><CreditCard size={17} className="text-indigo-700"/>Cloud allowance</div>
+           {snapshot?.allowance ? <>
+             <p className="mt-3 text-sm text-slate-700">{snapshot.subscriptionTier ?? "Cloud plan"}{snapshot.subscription?.billingInterval ? ` · ${String(snapshot.subscription.billingInterval)}` : ""}</p>
+             <p className="mt-1 text-sm text-slate-600">
+               {snapshot.allowance.remainingCents !== null ? `${(snapshot.allowance.remainingCents / 100).toFixed(2)} ${snapshot.credits?.currency ?? ""} remaining` : "Usage allowance is not configured for this plan."}
+             </p>
+             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={snapshot.allowance.percentUsed ?? 0} aria-valuemin={0} aria-valuemax={100}>
+               <div className="h-full rounded-full bg-indigo-600" style={{ width: `${Math.min(100, snapshot.allowance.percentUsed ?? 0)}%` }}/>
+             </div>
+             <p className="mt-2 text-xs text-slate-500">
+               {(snapshot.allowance.usedCents / 100).toFixed(2)} used of {snapshot.allowance.limitCents !== null ? (snapshot.allowance.limitCents / 100).toFixed(2) : "—"}
+               {snapshot.allowance.periodEnd ? ` · renews ${new Date(snapshot.allowance.periodEnd).toLocaleDateString()}` : ""}
+             </p>
+             {snapshot.usageState && (
+               <p className="mt-2 text-xs text-slate-500">
+                 {snapshot.usageState.usedSeconds ?? 0}s used of {snapshot.usageState.includedSeconds ?? "—"}s included
+                 {snapshot.usageState.remainingSeconds !== null && snapshot.usageState.remainingSeconds !== undefined
+                   ? ` · ${snapshot.usageState.remainingSeconds}s remaining`
+                   : ""}
+               </p>
+             )}
+             {!snapshot.allowance.entitled && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{snapshot.allowance.reason ?? "Cloud access is not currently available."}</p>}
+           </> : <p className="mt-3 text-sm text-slate-500">Allowance information is unavailable. Refresh to try again.</p>}
+           {snapshot?.subscription?.currentPeriodEnd && new Date(String(snapshot.subscription.currentPeriodEnd)).getTime() <= Date.now() && (
+             <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Your subscription period has ended. Choose a permitted usage mode below to continue; nothing was charged automatically.</p>
+           )}
+         </Card>
+         <Card className="p-5">
+           <div className="flex items-center gap-2 font-semibold"><ShieldCheck size={17} className="text-indigo-700"/>Usage modes</div>
+           <p className="mt-2 text-xs leading-5 text-slate-500">An active subscription stands alone. Otherwise choose up to two of credits, BYOK and local AI. The Platform validates every change.</p>
+           {snapshot?.billingCountry && <p className="mt-2 text-xs text-slate-500">Billing region: {snapshot.billingCountry}{snapshot.billingCurrency ? ` (${snapshot.billingCurrency})` : ""}</p>}
+           <div className="mt-4 flex flex-wrap gap-2">
+             {MODE_PRESETS.map((preset) => {
+               const active = modeKey(snapshot?.aiModes ?? null) === modeKey(preset.modes);
+               return <Button key={preset.label} size="sm" variant={active ? "primary" : "outline"} disabled={busy || (snapshot?.aiModes?.subscription === true && !preset.modes.subscription)} onClick={() => void changeModes(preset.modes)}>{preset.label}</Button>;
+             })}
+           </div>
+           {snapshot?.providerCredentialMetadata?.length ? <p className="mt-3 text-xs text-emerald-700">{snapshot.providerCredentialMetadata.length} BYOK credential(s) configured on this device (metadata only).</p> : null}
+         </Card>
+       </section>
       <Card className="p-5"><div className="flex items-center gap-2 font-semibold"><ShieldCheck size={17} className="text-indigo-700"/>Platform entitlements</div>{snapshot?.entitlements.length ? <ul className="mt-4 divide-y divide-slate-100">{snapshot.entitlements.map((item) => <li key={item.capability} className="flex justify-between gap-4 py-3 text-sm"><span>{item.capability}</span><span className={item.entitled ? "text-emerald-700" : "text-slate-500"}>{item.entitled ? "Available" : "Not included"}</span></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No entitlement records were returned.</p>}</Card>
       <Card className="p-5"><h2 className="font-semibold">Recent cloud usage</h2>{snapshot?.usage.length ? <ul className="mt-3 divide-y divide-slate-100">{snapshot.usage.slice(0, 8).map((row, index) => <li key={String(row.id ?? index)} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{String(row.capability ?? row.modelId ?? "AI usage")}</span><span className="text-slate-500">{row.createdAt ? new Date(String(row.createdAt)).toLocaleString() : "Recorded"}</span></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No cloud usage records are available. Local inference usage is not billed through Platform.</p>}</Card>
     </>}</div>;

@@ -654,6 +654,7 @@ export interface VeyraPlatformApi {
   browserSignIn(): Promise<{ authenticated: true; user: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
   cancelBrowserSignIn(): Promise<{ cancelled: boolean }>;
   updateProfile(profile: { displayName?: string; locale?: string }): Promise<unknown>;
+  setAiModes(modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }): Promise<{ ok: boolean; modes?: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } }>;
   openWebsite(destination: "account" | "billing"): Promise<{ opened: boolean }>;
   refreshAccount(): Promise<{
     user: { id: string; email: string; emailConfirmed: boolean };
@@ -661,9 +662,41 @@ export interface VeyraPlatformApi {
     devices: Array<Record<string, unknown>>;
     currentDevice: Record<string, unknown> | null;
     entitlements: Array<{ capability: string; entitled: boolean; reason?: string; expiresAt?: string }>;
-    subscription: Record<string, unknown> | null;
+    subscription: {
+      id?: string;
+      status?: string;
+      planName?: string;
+      billingInterval?: string;
+      currentPeriodStart?: string;
+      currentPeriodEnd?: string;
+      cancelAtPeriodEnd?: boolean;
+      plan?: { name?: string };
+    } | null;
+    subscriptionTier: string | null;
     credits: { balanceCents: number; currency: string } | null;
     usage: Array<Record<string, unknown>>;
+    allowance: {
+      entitled: boolean;
+      reason: string | null;
+      limitCents: number | null;
+      usedCents: number;
+      remainingCents: number | null;
+      percentUsed: number | null;
+      periodStart: string | null;
+      periodEnd: string | null;
+    } | null;
+    usageState: {
+      includedSeconds?: number | null;
+      usedSeconds?: number;
+      remainingSeconds?: number | null;
+      sessionsCount?: number;
+      periodStart?: string | null;
+      periodEnd?: string | null;
+    } | null;
+    aiModes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } | null;
+    providerCredentialMetadata: Array<Record<string, unknown>>;
+    billingCountry: string | null;
+    billingCurrency: string | null;
     sessionExpiresAt: string;
     authorization: "authorized" | "revoked" | "pending" | "not_registered";
   }>;
