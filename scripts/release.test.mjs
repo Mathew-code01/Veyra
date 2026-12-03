@@ -14,7 +14,9 @@ const names = [
 async function fixture(includeRpm = true) {
   const directory = await mkdtemp(join(tmpdir(), "veyra-release-test-"));
   for (const name of names.filter((item) => includeRpm || !item.endsWith(".rpm"))) await writeFile(join(directory, name), `fixture:${name}`);
-  for (const name of ["latest.yml", "latest-mac.yml", "latest-linux.yml"]) await writeFile(join(directory, name), "files: []\nsha512: fixture\n");
+  await writeFile(join(directory, "latest.yml"), "files:\n  - Veyra-Setup-0.5.7.exe\nsha512: fixture\n");
+  await writeFile(join(directory, "latest-mac.yml"), "files:\n  - Veyra-0.5.7-x64.zip\n  - Veyra-0.5.7-arm64.zip\nsha512: fixture\n");
+  await writeFile(join(directory, "latest-linux.yml"), "files:\n  - Veyra-0.5.7-x64.AppImage\nsha512: fixture\n");
   await writeFile(join(directory, "macos-signing-x64.json"), JSON.stringify({ arch: "x64", signed: false, notarized: false }));
   await writeFile(join(directory, "macos-signing-arm64.json"), JSON.stringify({ arch: "arm64", signed: false, notarized: false }));
   return directory;

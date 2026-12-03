@@ -49,10 +49,18 @@ for (const [platform, arch, format] of required) {
     throw new Error(`Required artifact missing: ${platform}/${arch}/${format}`);
   }
 }
-for (const metadataFile of ["latest.yml", "latest-mac.yml", "latest-linux.yml"]) {
+const updaterMetadata = new Map([
+  ["latest.yml", assets.filter((asset) => asset.platform === "windows" && asset.format === "nsis")],
+  ["latest-mac.yml", assets.filter((asset) => asset.platform === "macos" && asset.format === "zip")],
+  ["latest-linux.yml", assets.filter((asset) => asset.platform === "linux" && asset.format === "appimage")],
+]);
+for (const [metadataFile, metadataAssets] of updaterMetadata) {
   try {
     const metadata = await readFile(join(directory, metadataFile), "utf8");
     if (!metadata.trim() || !metadata.includes("sha512:")) throw new Error(`Updater metadata is invalid: ${metadataFile}`);
+    for (const asset of metadataAssets) {
+      if (!metadata.includes(asset.name)) throw new Error(`${metadataFile} does not reference ${asset.name}`);
+    }
   } catch (error) {
     throw new Error(`Required electron-updater metadata missing or invalid: ${metadataFile}`, { cause: error });
   }
