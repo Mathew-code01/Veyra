@@ -130,8 +130,9 @@ export function Sidebar() {
     <nav aria-label="Primary navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[#e8e9ed] bg-[#fbfbfc]/95 px-1 pb-[env(safe-area-inset-bottom)] pt-2 backdrop-blur lg:hidden">
       {navigation.filter((item) => ["/", "/practice", "/assessments", "/live", "/history", "/account"].includes(item.path)).map((item) => {
         const Icon = item.icon;
-        return <NavLink key={item.path} to={item.path} end={item.path === "/"} className={({ isActive }) => cn("flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-medium", isActive ? "text-indigo-800" : "text-slate-500")}>
-          <Icon size={18} /><span className="max-w-full truncate">{item.label}</span>
+        const mobileLabel = item.label === "Assessments" ? "Assess" : item.label;
+        return <NavLink key={item.path} to={item.path} end={item.path === "/"} aria-label={item.label} className={({ isActive }) => cn("flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-medium", isActive ? "text-indigo-800" : "text-slate-500")}>
+          <Icon size={18} /><span className="max-w-full truncate">{mobileLabel}</span>
         </NavLink>;
       })}
     </nav>
