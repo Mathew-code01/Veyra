@@ -100,7 +100,7 @@ export function Skills() {
     return (
       <PageContainer>
         <div className="flex items-center justify-center min-h-[300px]">
-          <span className="text-zinc-500 text-sm">Loading skills…</span>
+          <span className="text-sm text-[#777783]">Loading skills…</span>
         </div>
       </PageContainer>
     );
@@ -109,10 +109,10 @@ export function Skills() {
   if (error) {
     return (
       <PageContainer>
-        <div className="text-center py-12">
-          <h2 className="text-zinc-200">Unable to load skills</h2>
-          <p className="mt-2 text-sm text-zinc-500">{error}</p>
-          <Button onClick={() => void load()} variant="outline">
+        <div className="py-12 text-center">
+          <h2 className="text-lg font-semibold text-[#292638]">Unable to load skills</h2>
+          <p className="mt-2 text-sm text-[#777783]">{error}</p>
+          <Button className="mt-4" onClick={() => void load()} variant="outline">
             Try again
           </Button>
         </div>
@@ -125,12 +125,16 @@ export function Skills() {
   return (
     <PageContainer>
       {error && (
-        <p role="alert" className="mt-4 text-sm text-red-400">{error}</p>
+        <p role="alert" className="mt-4 rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>
       )}
       <div className="flex flex-col lg:flex-row gap-6">
         <div className="flex-1">
-          <div className="flex items-center justify-between mb-4">
-            <h1 className="text-2xl font-semibold text-white">Skills</h1>
+          <header className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-[#e7e7ec] pb-5">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#6B4FE0]">Candidate context</p>
+              <h1 className="mt-1 text-[27px] font-semibold tracking-[-.035em] text-[#292638]">Skills</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-[#777783]">Track the skills you can evidence so practice questions stay relevant to your background.</p>
+            </div>
             <Button
               onClick={() => {
                 setForm({
@@ -146,30 +150,29 @@ export function Skills() {
             >
               <Edit3 size={16} /> Add skill
             </Button>
-          </div>
+          </header>
           {skills.length === 0 ? (
-            <div className="mt-8 text-center py-12 rounded-lg border border-border bg-black/20">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/20 text-zinc-400 mx-auto mb-3">
-                <Zap size={24} />
+            <div className="mt-8 rounded-[14px] border border-dashed border-[#dcd9e6] bg-[#fafafd] py-12 text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#f0edff] text-[#6352c8]">
+                <Zap size={22} />
               </div>
-              <h3 className="text-zinc-200 font-medium">No skills yet</h3>
-              <p className="mt-2 text-sm text-zinc-500">
-                Add your skills to help match you with relevant interview
-                questions.
+              <h3 className="text-sm font-semibold text-[#302e3b]">No skills yet</h3>
+              <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-[#777783]">
+                Add your skills to help match you with relevant interview questions.
               </p>
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {skills.map((skill) => (
-                <Card key={skill.id} className={isEditing(skill.id) ? "border-primary/50" : undefined}>
-                  <CardContent className="pt-4 pb-3">
+                <Card key={skill.id} className={isEditing(skill.id) ? "border-primary/50" : "border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]"}>
+                  <CardContent className="p-4">
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-zinc-200">
+                        <p className="text-sm font-semibold text-[#302e3b]">
                           {skill.name}
                         </p>
                         {skill.category && (
-                          <p className="text-xs text-zinc-500">{skill.category}</p>
+                          <p className="text-xs text-[#85848f]">{skill.category}</p>
                         )}
                         <Badge
                           variant={
@@ -185,12 +188,12 @@ export function Skills() {
                           {skill.level.charAt(0).toUpperCase() + skill.level.slice(1)}
                         </Badge>
                         {skill.yearsOfExperience != null && (
-                          <p className="text-xs text-zinc-500">
+                          <p className="text-xs text-[#85848f]">
                             {skill.yearsOfExperience} years experience
                           </p>
                         )}
                         {skill.evidenceIds?.length && (
-                          <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-zinc-500">
+                          <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-[#85848f]">
                             {skill.evidenceIds.slice(0, 3).map((eid: string, idx: number) => (
                               <Badge key={idx} variant="default">
                                 Evidence #{idx + 1}

@@ -182,7 +182,7 @@ export function Settings() {
 
       <Card className="mt-4 border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
         <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
-          <div><h2 className="font-medium">Local model setup</h2><p className="mt-1 text-sm text-zinc-500">Review this device’s detected capabilities, verified model packages and installed models.</p></div>
+          <div><h2 className="font-medium">Local model setup</h2><p className="mt-1 text-sm text-[#777783]">Review this device’s detected capabilities, verified model packages and installed models.</p></div>
           <Button variant="outline" onClick={() => navigate("/ai-setup")}><Cpu size={16}/>Hardware & models</Button>
         </CardContent>
       </Card>
@@ -225,13 +225,13 @@ export function Settings() {
                     Get a key from {PROVIDER_LINKS[provider.providerId].note} <ExternalLink size={12} />
                   </a>
                 )}
-                <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300">
+                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs text-amber-800">
                   Cloud inference disabled
                 </span>
               </div>
 
               <div className="mt-4 flex flex-wrap items-end gap-2">
-                <label className="min-w-64 flex-1 text-xs text-zinc-400">
+                <label className="min-w-64 flex-1 text-xs font-medium text-[#777783]">
                   Provider API key
                   <input
                     type="password"
@@ -243,7 +243,7 @@ export function Settings() {
                         [provider.providerId]: event.target.value,
                       }))
                     }
-                    className="mt-1 h-10 w-full rounded-lg border border-border bg-black/20 px-3 text-sm text-white outline-none focus:ring-2 focus:ring-primary/50"
+                    className="mt-1.5 h-10 w-full rounded-[9px] border border-[#dedde5] bg-white px-3 text-sm text-[#302e3b] outline-none placeholder:text-[#a0a0a9] focus:border-[#8475d4] focus:ring-2 focus:ring-[#8475d4]/20"
                     placeholder="Key is sent only to the main process"
                   />
                 </label>
@@ -282,8 +282,8 @@ export function Settings() {
                 <h3 className="text-sm font-medium">Model catalog</h3>
                 {provider.models.length ? (
                   <div className="mt-2 flex flex-wrap items-end gap-2">
-                    <label className="min-w-64 flex-1 text-xs text-zinc-400">Preferred model
-                      <select value={selectedModels[provider.providerId] ?? provider.preferredModel ?? ""} onChange={(event) => setSelectedModels((current) => ({ ...current, [provider.providerId]: event.target.value }))} className="mt-1 h-10 w-full rounded-lg border border-border bg-black/20 px-3 text-sm text-white outline-none focus:ring-2 focus:ring-primary/50">
+                    <label className="min-w-64 flex-1 text-xs font-medium text-[#777783]">Preferred model
+                      <select value={selectedModels[provider.providerId] ?? provider.preferredModel ?? ""} onChange={(event) => setSelectedModels((current) => ({ ...current, [provider.providerId]: event.target.value }))} className="mt-1.5 h-10 w-full rounded-[9px] border border-[#dedde5] bg-white px-3 text-sm text-[#302e3b] outline-none focus:border-[#8475d4] focus:ring-2 focus:ring-[#8475d4]/20">
                         <option value="" disabled>Select a supported model</option>
                         {provider.models.map((model) => <option key={model.modelId} value={model.modelId}>{model.displayName} — {model.modelId}</option>)}
                       </select>
@@ -291,9 +291,9 @@ export function Settings() {
                     <Button size="sm" variant="outline" disabled={Boolean(busyProvider) || !provider.models.length} loading={busyProvider === provider.providerId} onClick={() => void savePreferredModel(provider)}>Save model</Button>
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm text-zinc-500">No catalog entries are registered.</p>
+                  <p className="mt-2 text-sm text-[#777783]">No catalog entries are registered.</p>
                 )}
-                <p className="mt-2 text-xs text-zinc-500">
+                <p className="mt-2 text-xs leading-5 text-[#85848f]">
                   Capabilities: {Object.entries(provider.capabilities).filter(([, supported]) => supported).map(([name]) => name).join(", ") || "none reported"}. The list is the app's supported catalogue; access can vary by provider account.
                 </p>
               </div>
@@ -301,7 +301,7 @@ export function Settings() {
           </Card>
         ))}
         {!status?.providers.length && !error && (
-          <Card><CardContent className="pt-5 text-sm text-zinc-400">Loading registered providers…</CardContent></Card>
+          <Card><CardContent className="p-5 text-sm text-[#777783]">Loading registered providers…</CardContent></Card>
         )}
       </div>
 
