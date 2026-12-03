@@ -165,33 +165,36 @@ export function Settings() {
 
   return (
     <PageContainer>
-      <h1 className="text-2xl font-semibold">AI & Provider Settings</h1>
-      <p className="mt-2 text-sm text-zinc-500">
+      <header className="mb-6 border-b border-[#e7e7ec] pb-5">
+        <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#85848f]">Preferences</p>
+        <h1 className="mt-1 text-[27px] font-semibold tracking-[-.035em] text-[#292638]">AI & Provider Settings</h1>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-[#777783]">
         Keys are stored locally using OS-backed encryption and never returned to the interface. Connection checks call each provider's authenticated health/model endpoint; they do not run an inference request.
-      </p>
+        </p>
+      </header>
 
-      <Card className="mt-5 border-indigo-300/20 bg-indigo-500/5">
-        <CardContent className="flex items-start gap-3 pt-5 text-sm">
-          <ShieldCheck className="mt-0.5 shrink-0 text-indigo-300" size={18} />
-          <p className="text-zinc-300">These credentials are device-local and are not synchronized to VEYRA Platform. Requests to external providers remain blocked until the app's explicit external-processing policy is configured. A successful connection check verifies authentication only; it does not enable model execution.</p>
+      <Card className="border-[#e6e2f0] bg-[#f5f3fa] shadow-none">
+        <CardContent className="flex items-start gap-3 p-4 text-sm sm:p-5">
+          <ShieldCheck className="mt-0.5 shrink-0 text-[#6655bd]" size={18} />
+          <p className="leading-6 text-[#595767]">These credentials are device-local and are not synchronized to VEYRA Platform. Requests to external providers remain blocked until the app's explicit external-processing policy is configured. A successful connection check verifies authentication only; it does not enable model execution.</p>
         </CardContent>
       </Card>
 
-      <Card className="mt-6">
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-5">
+      <Card className="mt-4 border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
           <div><h2 className="font-medium">Local model setup</h2><p className="mt-1 text-sm text-zinc-500">Review this device’s detected capabilities, verified model packages and installed models.</p></div>
           <Button variant="outline" onClick={() => navigate("/ai-setup")}><Cpu size={16}/>Hardware & models</Button>
         </CardContent>
       </Card>
 
-      {error && <p role="alert" className="mt-4 text-sm text-red-400">{error}</p>}
-      {message && <p role="status" className="mt-4 text-sm text-emerald-400">{message}</p>}
+      {error && <p role="alert" className="mt-4 rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
+      {message && <p role="status" className="mt-4 rounded-[10px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</p>}
 
-      <Card className="mt-6">
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-5">
+      <Card className="mt-4 border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
           <div>
-            <h2 className="font-medium">Execution mode</h2>
-            <p className="mt-1 text-sm text-zinc-500">
+            <h2 className="text-sm font-semibold text-[#302e3b]">Execution mode</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-5 text-[#777783]">
               Current preference: {status?.executionMode ?? "loading"}.
               Cloud inference remains disabled until user consent, model pricing and durable quota policy are configured.
             </p>
@@ -206,19 +209,19 @@ export function Settings() {
         </CardContent>
       </Card>
 
-      <div className="mt-6 grid gap-4">
+      <div className="mt-4 grid gap-3">
         {status?.providers.map((provider) => (
-          <Card key={provider.providerId}>
-            <CardContent className="pt-5">
+          <Card key={provider.providerId} className="border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+            <CardContent className="p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2"><KeyRound size={16} className="text-indigo-300" /><h2 className="font-medium">{provider.name}</h2></div>
-                  <p className="mt-1 text-sm text-zinc-500">
+                  <div className="flex items-center gap-2"><KeyRound size={16} className="text-[#6655bd]" /><h2 className="text-sm font-semibold text-[#302e3b]">{provider.name}</h2></div>
+                  <p className="mt-1 text-sm text-[#777783]">
                     {provider.configured ? `Credential stored (${provider.maskedKey ?? "****"})` : "No credential stored"}
                   </p>
                 </div>
                 {PROVIDER_LINKS[provider.providerId] && (
-                  <a href={PROVIDER_LINKS[provider.providerId].keyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200">
+                  <a href={PROVIDER_LINKS[provider.providerId].keyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-[#6252bd] hover:text-[#46379d]">
                     Get a key from {PROVIDER_LINKS[provider.providerId].note} <ExternalLink size={12} />
                   </a>
                 )}
