@@ -1,284 +1,191 @@
-# ============================================================================
-# VEYRA Desktop - Release Publishing
-#
-# Publishes verified build artifacts to Cloudflare R2 for distribution.
-# Triggered manually with version tag or on main branch with version bump.
-# ============================================================================
-
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version (e.g., 0.5.6)"
-        required: true
-        type: string
-      channel:
-        description: "Release channel"
-        required: true
-        type: choice
-        options:
-          - stable
-          - beta
-      draft:
-        description: "Create as draft release"
-        required: false
-        type: boolean
-        default: false
-
   push:
-    tags:
-      - "v*"
+    tags: ["v*.*.*", "v*.*.*-*"]
 
 permissions:
   contents: write
-  id-token: write
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  NODE_VERSION: "22"
-
 jobs:
-  # --------------------------------------------------------------------------
-  # Build all platforms
-  # --------------------------------------------------------------------------
-  build-all:
-    name: Build All Platforms
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win
-            arch: x64
-            artifact-name: veyra-windows
-          - os: macos-latest
-            platform: mac
-            arch: x64
-            artifact-name: veyra-macos
-          - os: ubuntu-latest
-            platform: linux
-            arch: x64
-            artifact-name: veyra-linux
-    timeout-minutes: 60
+  verify:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:release
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build client
-        run: npm run build:client
-
-      - name: Build Electron (TypeScript)
-        run: npx tsc -p tsconfig.desktop.json
-
-      - name: Copy database migrations
-        run: node scripts/copy-database-migrations.js
-
-      - name: Prepare Electron runtime
-        run: node scripts/prepare-electron-runtime.js
-
-      - name: Build Electron preload
-        run: node scripts/build-electron-preload.js
-
-      - name: Generate icons
-        if: matrix.platform != 'win'
-        run: |
-          if command -v node >/dev/null 2>&1; then
-            node scripts/generate-icons.mjs || echo "Icon generation skipped"
-          fi
-
-      - name: Install system dependencies (Linux)
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common
-
-      - name: Package Application
-        run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --config electron-builder.yml
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:client
+      - run: npm run build:electron
+      - run: npm run build:icons
+      - run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          CSC_PROVISIONING_PROFILE: ${{ secrets.CSC_PROVISIONING_PROFILE }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact-name }}-${{ github.sha }}
-          path: dist/
-          retention-days: 30
+          name: windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
 
-  # --------------------------------------------------------------------------
-  # Generate checksums and release metadata
-  # --------------------------------------------------------------------------
-  prepare-release:
-    name: Prepare Release Metadata
-    runs-on: ubuntu-latest
-    needs: build-all
-    timeout-minutes: 15
-    outputs:
-      release-notes: ${{ steps.notes.outputs.content }}
-      version: ${{ steps.version.outputs.version }}
+  build-macos:
+    needs: verify
+    runs-on: macos-latest
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          pattern: veyra-*
-          path: artifacts
-          merge-multiple: true
-
-      - name: Generate checksums
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:client
+      - run: npm run build:electron
+      - run: npm run build:icons
+      - name: Package macOS
+        shell: bash
         run: |
-          cd artifacts
-          find . -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" -o -name "*.zip" \) -exec sha256sum {} + > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Generate release notes
-        id: notes
+          if [[ -n "$CSC_LINK" ]]; then
+            npx electron-builder --mac --x64 --arm64 --config electron-builder.yml --publish never
+          else
+            echo "No Developer ID certificate configured; producing explicitly unsigned macOS preview packages."
+            npx electron-builder --mac --x64 --arm64 --config electron-builder.yml -c.mac.identity=null -c.mac.hardenedRuntime=false --publish never
+          fi
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: true
+      - name: Report signing state
+        shell: bash
         run: |
-          VERSION="${{ github.event.inputs.version || github.ref_name }}"
-          cat << 'EOF' > release-notes.md
-          ## VEYRA Desktop ${{ env.VERSION }}
-
-          ### What's New
-          - Cross-platform support: Windows, macOS, Linux
-          - Automatic updates via Cloudflare R2
-          - Hardware-aware local AI model selection
-          - Secure BYOK provider credentials
-          - Microphone, screen capture, and document permissions
-          - Live interview copilot with overlay
-          - Practice studio with AI evaluation
-
-          ### Downloads
-          | Platform | Architectures | Formats |
-          |----------|---------------|---------|
-          | Windows | x64 | NSIS Installer, Portable EXE |
-          | macOS | x64, ARM64 | DMG, ZIP |
-          | Linux | x64 | AppImage, DEB |
-
-          ### Verification
-          All artifacts include SHA256 checksums in SHA256SUMS.txt
-
-          ### Installation
-          See [documentation](https://veyra-al.vercel.app/docs/installation) for platform-specific instructions.
-
-          ---
-          *Built from commit ${{ github.sha }}*
-          EOF
-          cat release-notes.md
-
-      - name: Upload release metadata
-        uses: actions/upload-artifact@v4
+          signed=false
+          notarized=false
+          while IFS= read -r app; do
+            if [[ -d "$app" ]] && codesign --verify --deep --strict "$app" >/dev/null 2>&1; then signed=true; fi
+          done < <(find dist -type d -name '*.app' -print)
+          if [[ "$signed" == true ]]; then
+            for image in dist/*.dmg; do
+              if [[ -f "$image" ]] && xcrun stapler validate "$image" >/dev/null 2>&1; then notarized=true; fi
+            done
+          fi
+          for arch in x64 arm64; do
+            printf '{"arch":"%s","signed":%s,"notarized":%s}\n' "$arch" "$signed" "$notarized" > "dist/macos-signing-${arch}.json"
+          done
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-metadata
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common rpm
+      - run: npm ci
+      - run: npm run build:client
+      - run: npm run build:electron
+      - run: npm run build:icons
+      - run: npx electron-builder --linux --x64 --config electron-builder.yml --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
           path: |
-            artifacts/SHA256SUMS.txt
-            artifacts/release-notes.md
-          retention-days: 90
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
 
-  # --------------------------------------------------------------------------
-  # Publish to Cloudflare R2
-  # --------------------------------------------------------------------------
-  publish-r2:
-    name: Publish to Cloudflare R2
+  publish:
     runs-on: ubuntu-latest
-    needs: [build-all, prepare-release]
-    if: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
-    timeout-minutes: 20
+    needs: [build-windows, build-macos, build-linux]
     steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          pattern: veyra-*
-          path: artifacts
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
           merge-multiple: true
-
-      - name: Download release metadata
-        uses: actions/download-artifact@v4
-        with:
-          name: release-metadata
-          path: release-metadata
-
-      - name: Setup Cloudflare Wrangler
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      - name: Upload to R2 (stable channel)
-        if: ${{ github.event.inputs.channel == 'stable' || github.event_name == 'push' }}
+      - name: Validate version and artifacts
         run: |
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/windows/veyra-setup-${{ env.VERSION }}.exe --file=artifacts/Veyra-Setup-${{ env.VERSION }}.exe
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/windows/veyra-portable-${{ env.VERSION }}.exe --file=artifacts/Veyra-Portable-${{ env.VERSION }}.exe
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/macos/veyra-${{ env.VERSION }}.dmg --file=artifacts/Veyra-${{ env.VERSION }}.dmg
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/macos/veyra-${{ env.VERSION }}.zip --file=artifacts/veyra-${{ env.VERSION }}.zip
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/linux/veyra-${{ env.VERSION }}.AppImage --file=artifacts/veyra-${{ env.VERSION }}.AppImage
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/linux/veyra-${{ env.VERSION }}.deb --file=artifacts/veyra-${{ env.VERSION }}.deb
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/SHA256SUMS.txt --file=artifacts/SHA256SUMS.txt
-          wrangler r2 object put veyra-desktop-releases/releases/stable/${{ env.VERSION }}/RELEASE_NOTES.md --file=release-metadata/release-notes.md
-
-          # Update latest.yml for electron-updater
-          wrangler r2 object put veyra-desktop-releases/releases/stable/latest.yml --file=artifacts/latest.yml
-
-      - name: Upload to R2 (beta channel)
-        if: ${{ github.event.inputs.channel == 'beta' }}
+          VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          test "$VERSION" = "$PACKAGE_VERSION" || { echo "Tag/package version mismatch"; exit 1; }
+          node scripts/create-release-manifest.mjs dist "$VERSION"
+          node scripts/verify-release-manifest.mjs dist/release-manifest.json dist
+      - name: Require notarization for stable releases
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: node -e "const m=require('./dist/release-manifest.json'); if(!m.macOS.notarized) { console.error('Stable releases require signed and notarized macOS packages. Use a prerelease tag for unsigned preview builds.'); process.exit(1); }"
+      - name: Add release notes
         run: |
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/windows/veyra-setup-${{ env.VERSION }}.exe --file=artifacts/Veyra-Setup-${{ env.VERSION }}.exe
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/windows/veyra-portable-${{ env.VERSION }}.exe --file=artifacts/Veyra-Portable-${{ env.VERSION }}.exe
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/macos/veyra-${{ env.VERSION }}.dmg --file=artifacts/Veyra-${{ env.VERSION }}.dmg
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/macos/veyra-${{ env.VERSION }}.zip --file=artifacts/veyra-${{ env.VERSION }}.zip
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/linux/veyra-${{ env.VERSION }}.AppImage --file=artifacts/veyra-${{ env.VERSION }}.AppImage
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/linux/veyra-${{ env.VERSION }}.deb --file=artifacts/veyra-${{ env.VERSION }}.deb
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/SHA256SUMS.txt --file=artifacts/SHA256SUMS.txt
-          wrangler r2 object put veyra-desktop-releases/releases/beta/${{ env.VERSION }}/RELEASE_NOTES.md --file=release-metadata/release-notes.md
+          cat > dist/RELEASE_NOTES.md <<EOF
+          # VEYRA Desktop ${GITHUB_REF_NAME}
 
-          # Update latest-beta.yml for electron-updater
-          wrangler r2 object put veyra-desktop-releases/releases/beta/latest.yml --file=artifacts/latest.yml
+          Cross-platform desktop release. See the attached release manifest for verified platform, architecture, format, size, and SHA-256 values.
 
-      - name: Create GitHub Release
+          macOS signing and notarization status is reported in the manifest. If unsigned, macOS may block first launch; only install if you trust the source.
+          EOF
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}
-          name: VEYRA Desktop ${{ env.VERSION }}
-          body_path: release-metadata/release-notes.md
+          name: VEYRA Desktop ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            artifacts/*.exe
-            artifacts/*.dmg
-            artifacts/*.AppImage
-            artifacts/*.deb
-            artifacts/*.zip
-            artifacts/SHA256SUMS.txt
-          draft: ${{ github.event.inputs.draft }}
-          prerelease: ${{ github.event.inputs.channel == 'beta' }}
-
-  # --------------------------------------------------------------------------
-  # Update Worker (if configured)
-  # --------------------------------------------------------------------------
-  update-worker:
-    name: Update Download Worker
-    runs-on: ubuntu-latest
-    needs: [build-all, prepare-release, publish-r2]
-    if: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' }}
-    timeout-minutes: 10
-    steps:
-      - name: Deploy Worker
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
-          workingDirectory: ./workers/download-worker
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.yml
+            dist/*.blockmap
+            dist/SHA256SUMS.txt
+            dist/release-manifest.json
+            dist/RELEASE_NOTES.md
+      - name: Publish optional R2 mirror
+        if: ${{ vars.R2_BUCKET != '' && vars.R2_ENDPOINT != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" ]]; then
+            echo "R2 is configured but credentials are missing; refusing to upload."
+            exit 1
+          fi
+          aws s3 cp dist/ "s3://${R2_BUCKET}/releases/${RELEASE_TAG}/" --recursive --endpoint-url "$R2_ENDPOINT"

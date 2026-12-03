@@ -1,6 +1,6 @@
 appId: com.veyra.desktop
-productName: Veyra
-copyright: Copyright © 2025 Veyra. All rights reserved.
+productName: VEYRA
+copyright: Copyright © 2026 VEYRA. All rights reserved.
 
 directories:
   output: dist
@@ -9,8 +9,13 @@ directories:
 files:
   - dist-electron/**/*
   - client/dist/**/*
-  - node_modules/**/*
   - package.json
+
+extraMetadata:
+  name: veyra
+  productName: VEYRA
+  description: Privacy-first AI interview copilot desktop application.
+  author: VEYRA
 
 asar: true
 asarUnpack:
@@ -22,6 +27,7 @@ npmRebuild: false
 compression: maximum
 
 win:
+  icon: build/icons/icon.ico
   target:
     - target: nsis
       arch:
@@ -48,6 +54,7 @@ portable:
   artifactName: Veyra-Portable-${version}.${ext}
 
 mac:
+  icon: build/icons/icon.png
   target:
     - target: dmg
       arch:
@@ -62,8 +69,7 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements/macos.entitlements.plist
   entitlementsInherit: build/entitlements/macos.inherit.entitlements.plist
-  artifactName: Veyra-${version}.${ext}
-  notarize: false
+  artifactName: Veyra-${version}-${arch}.${ext}
 
 dmg:
   contents:
@@ -77,9 +83,9 @@ dmg:
   window:
     width: 540
     height: 380
-  artifactName: Veyra-${version}.${ext}
 
 linux:
+  icon: build/icons
   target:
     - target: AppImage
       arch:
@@ -87,9 +93,12 @@ linux:
     - target: deb
       arch:
         - x64
+    - target: rpm
+      arch:
+        - x64
   category: Office
   maintainer: Veyra Team <support@veyra.app>
-  artifactName: Veyra-${version}.${ext}
+  artifactName: Veyra-${version}-${arch}.${ext}
   executableName: veyra
   desktop:
     entry:
@@ -98,5 +107,7 @@ linux:
       Categories: Office;Utility;
 
 publish:
-  provider: generic
-  url: https://updates.veyra.app
+  provider: github
+  owner: Mathew-code01
+  repo: Veyra
+  releaseType: release

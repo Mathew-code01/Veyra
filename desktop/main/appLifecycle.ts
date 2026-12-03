@@ -30,6 +30,7 @@ import { registerPlatformIpc } from "../ipc/platform.ipc";
 import { registerAppIpc } from "../ipc/app.ipc";
 import {
   cleanupOverlayIpc,
+  getMainWindow,
   registerOverlayIpc,
 } from "../main/windowManager";
 import { closeDatabase, createDatabase, getDatabase } from "../../database/client";
@@ -847,7 +848,7 @@ async function initializeApplicationServices(): Promise<void> {
     websiteUrl: process.env.VEYRA_WEBSITE_URL,
   });
 
-  let cleanupUpdaterIpc = registerUpdaterIpc();
+  let cleanupUpdaterIpc = registerUpdaterIpc({ mainWindow: () => getMainWindow() });
 
   let cleanupAppIpc = registerAppIpc(ipcMain);
 

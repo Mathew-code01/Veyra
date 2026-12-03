@@ -29,6 +29,8 @@ export function UpdatesSettings() {
   const [latestVersion, setLatestVersion] = useState("");
   const [releaseNotes, setReleaseNotes] = useState("");
   const [error, setError] = useState("");
+  const [updatesSupported, setUpdatesSupported] = useState(true);
+  const [unsupportedReason, setUnsupportedReason] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -67,7 +69,7 @@ export function UpdatesSettings() {
             if (result.latestVersion && result.latestVersion !== result.currentVersion) {
               setLatestVersion(result.latestVersion);
               if (result.state === "downloaded") {
-                setStatus("available");
+                setStatus("downloaded");
               } else if (result.state === "downloading") {
                 setStatus("downloading");
                 setDownloading(true);
@@ -81,6 +83,8 @@ export function UpdatesSettings() {
             }
             setChannel(result.channel);
             setAutoCheck(result.autoCheck);
+            setUpdatesSupported(result.supported !== false);
+            setUnsupportedReason(result.unsupportedReason ?? "");
             if (result.lastChecked) {
               const date = new Date(result.lastChecked);
               setLastChecked(date.toLocaleString());
@@ -117,7 +121,7 @@ export function UpdatesSettings() {
             }
             if (status.state === "downloaded") {
               setDownloading(false);
-              setStatus("available");
+              setStatus("downloaded");
             } else if (status.state === "downloading") {
               setDownloading(true);
               setStatus("downloading");
@@ -155,6 +159,11 @@ export function UpdatesSettings() {
   }, []);
 
   const checkForUpdates = async () => {
+    if (!updatesSupported) {
+      setStatus("error");
+      setError(unsupportedReason || "This installation uses its platform package manager for updates.");
+      return;
+    }
     setChecking(true);
     setError("");
     setStatus("up-to-date");
@@ -198,6 +207,9 @@ export function UpdatesSettings() {
           setError(result.error ?? "Download failed");
           setDownloading(false);
           setStatus("error");
+        } else {
+          setDownloading(false);
+          setStatus("downloaded");
         }
       }
     } catch (err) {
@@ -278,6 +290,7 @@ export function UpdatesSettings() {
               <p className="mt-1 text-xs text-[#4E5A7E]">
                 Target platform: <strong className="font-medium text-[#182044]">{platformName}</strong>
               </p>
+              {!updatesSupported && unsupportedReason && <p className="mt-2 max-w-md text-xs leading-5 text-amber-800">{unsupportedReason}</p>}
               <div className="mt-2 flex items-center gap-2 text-[11px] text-[#8891A9]">
                 <Clock size={12} />
                 <span>Last checked: {lastChecked}</span>
@@ -288,7 +301,7 @@ export function UpdatesSettings() {
           <div className="flex shrink-0 items-center gap-2">
             <Button
               size="sm"
-              disabled={checking || downloading}
+              disabled={checking || downloading || !updatesSupported}
               onClick={() => void checkForUpdates()}
             >
               <RefreshCw size={13} className={checking ? "animate-spin" : ""} />
@@ -298,7 +311,7 @@ export function UpdatesSettings() {
         </div>
 
         {/* Update Available */}
-        {status === "available" && latestVersion && (
+        {(status === "available" || status === "downloaded") && latestVersion && (
           <div className="mt-4 rounded-lg border border-indigo-100 bg-[#F8F7FF] p-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
@@ -315,9 +328,9 @@ export function UpdatesSettings() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Button size="sm" onClick={() => void handleDownload()} disabled={downloading}>
-                  <Download size={13} />
-                  <span>{downloading ? "Downloading…" : "Download"}</span>
+                <Button size="sm" onClick={() => void (status === "downloaded" ? handleInstall() : handleDownload())} disabled={downloading}>
+                  {status === "downloaded" ? <ArrowUpCircle size={13} /> : <Download size={13} />}
+                  <span>{downloading ? "Downloading…" : status === "downloaded" ? "Restart to install" : "Download update"}</span>
                 </Button>
               </div>
             </div>
@@ -450,10 +463,10 @@ export function UpdatesSettings() {
           <span>Signed release distribution & integrity</span>
         </div>
         <p className="mt-1 leading-relaxed text-[#4E5A7E]">
-          All VEYRA desktop release artifacts are signed and distributed via
-          Cloudflare R2 storage with SHA256 checksum verification. Release
-          metadata and channel authorization are managed by the VEYRA Platform
-          API. Updates are never executed without cryptographic validation.
+          Stable updates are published through GitHub Releases over HTTPS. The updater validates
+          the package metadata and digest supplied by the release. macOS packages remain unsigned
+          until VEYRA has Apple Developer signing and notarization credentials. Portable Windows
+          builds use manual downloads and do not receive NSIS in-app updates.
         </p>
       </div>
     </div>

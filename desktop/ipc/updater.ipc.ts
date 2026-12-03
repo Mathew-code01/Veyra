@@ -7,12 +7,19 @@
 // ============================================================================
 
 import { autoUpdater, UpdateInfo, ProgressInfo } from "electron-updater";
-import { ipcMain, IpcMain, IpcMainInvokeEvent, app, BrowserWindow } from "electron";
+import { ipcMain, IpcMain, IpcMainInvokeEvent, app, BrowserWindow, dialog } from "electron";
+import Store from "electron-store";
 
 import { UPDATER_IPC_CHANNELS, type UpdaterCheckRequest, type UpdaterDownloadRequest, type UpdaterInstallRequest, type UpdaterSetChannelRequest, type UpdaterSetAutoCheckRequest, type UpdaterProgressPayload, type UpdaterStateChangePayload } from "../../shared/contracts/updater.contract";
 import type { UpdaterStatus, UpdateChannel, UpdaterCheckResult } from "../../shared/types/updater";
 
 const CURRENT_VERSION = app.getVersion();
+const unsupportedReason = process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_DIR
+  ? "Portable Windows builds update manually. Download the latest portable executable from VEYRA Releases."
+  : process.platform === "linux" && !process.env.APPIMAGE
+    ? "DEB and RPM installations update through your Linux distribution. AppImage installations can use in-app updates."
+    : undefined;
+const updatesSupported = !unsupportedReason;
 
 interface UpdaterState {
   state: UpdaterStatus["state"];
@@ -27,7 +34,7 @@ interface UpdaterState {
 }
 
 export interface RegisterUpdaterIpcOptions {
-  readonly mainWindow?: BrowserWindow | null;
+  readonly mainWindow?: BrowserWindow | null | (() => BrowserWindow | null);
   readonly ipcMain?: IpcMain;
 }
 
@@ -53,6 +60,8 @@ function broadcastState(mainWindow: BrowserWindow | null, state: UpdaterState): 
     latestVersion: state.latestVersion,
     channel: state.channel,
     autoCheck: state.autoCheck,
+    supported: updatesSupported,
+    unsupportedReason,
     lastChecked: state.lastChecked,
     error: state.error,
     progress: state.progress,
@@ -68,13 +77,18 @@ function broadcastProgress(mainWindow: BrowserWindow | null, progress: UpdaterPr
 }
 
 export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () => void {
-  const mainWindow = options.mainWindow ?? null;
+  const updaterSettings = new Store<{ channel: UpdateChannel; autoCheck: boolean }>({ name: "updater-settings" }) as unknown as {
+    get<T>(key: string, fallback: T): T;
+    set(key: string, value: unknown): void;
+  };
+  const getMainWindow = (): BrowserWindow | null =>
+    typeof options.mainWindow === "function" ? options.mainWindow() : options.mainWindow ?? null;
   const main = options.ipcMain ?? ipcMain;
 
   let state: UpdaterState = {
     state: "idle",
-    channel: "stable",
-    autoCheck: true,
+    channel: updaterSettings.get("channel", "stable"),
+    autoCheck: updaterSettings.get("autoCheck", true),
     autoDownload: true,
     notifyOnUpdate: true,
   };
@@ -88,25 +102,26 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     error: (msg) => console.error("[Updater]", msg),
   };
 
-  const handleCheckForUpdates = async (event: IpcMainInvokeEvent, request?: UpdaterCheckRequest): Promise<UpdaterCheckResult> => {
-    assertValidIpcSender(event);
-
+  const performUpdateCheck = async (): Promise<UpdaterCheckResult> => {
+    if (!updatesSupported) {
+      return { success: false, error: unsupportedReason };
+    }
     if (state.state === "checking" || state.state === "downloading") {
       return { success: false, error: "Update check already in progress." };
     }
 
     state.state = "checking";
     state.error = undefined;
-    broadcastState(mainWindow, state);
+    broadcastState(getMainWindow(), state);
 
     try {
       const result = await autoUpdater.checkForUpdates();
 
-      if (result && result.updateInfo) {
-        state.state = "downloaded";
+      if (result?.isUpdateAvailable && result.updateInfo.version !== CURRENT_VERSION) {
+        state.state = "available";
         state.latestVersion = result.updateInfo.version;
         state.lastChecked = new Date().toISOString();
-        broadcastState(mainWindow, state);
+        broadcastState(getMainWindow(), state);
 
         return {
           success: true,
@@ -124,7 +139,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         state.state = "idle";
         state.latestVersion = undefined;
         state.lastChecked = new Date().toISOString();
-        broadcastState(mainWindow, state);
+        broadcastState(getMainWindow(), state);
 
         return {
           success: true,
@@ -139,10 +154,46 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       const errorMessage = error instanceof Error ? error.message : "Unknown update check error";
       state.state = "error";
       state.error = errorMessage;
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
 
       return { success: false, error: errorMessage };
     }
+  };
+
+  const checkAndNotify = async (): Promise<void> => {
+    const result = await performUpdateCheck();
+    if (!result.data?.hasUpdate || !state.notifyOnUpdate) return;
+
+    const options = {
+      type: "info" as const,
+      title: "VEYRA update available",
+      message: `VEYRA ${result.data.latestVersion} is ready to download.`,
+      detail: "The application will not restart until you choose to install the downloaded update.",
+      buttons: ["Download update", "Later"],
+      cancelId: 1,
+      defaultId: 0,
+    };
+    const window = getMainWindow();
+    const response = window
+      ? await dialog.showMessageBox(window, options)
+      : await dialog.showMessageBox(options);
+    if (Number(response) !== 0) return;
+
+    state.state = "downloading";
+    state.error = undefined;
+    broadcastState(getMainWindow(), state);
+    try {
+      await autoUpdater.downloadUpdate();
+    } catch (error) {
+      state.state = "error";
+      state.error = error instanceof Error ? error.message : "Update download failed";
+      broadcastState(getMainWindow(), state);
+    }
+  };
+
+  const handleCheckForUpdates = async (event: IpcMainInvokeEvent, _request?: UpdaterCheckRequest): Promise<UpdaterCheckResult> => {
+    assertValidIpcSender(event);
+    return performUpdateCheck();
   };
 
   const handleDownloadUpdate = async (event: IpcMainInvokeEvent, _request?: UpdaterDownloadRequest): Promise<{ readonly success: boolean; readonly error?: string }> => {
@@ -156,42 +207,28 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       return { success: false, error: "Update operation already in progress." };
     }
 
-    if (state.state !== "downloaded") {
-      return { success: false, error: "No downloaded update ready. Check for updates first." };
+    if (state.state !== "available" && state.state !== "error") {
+      return { success: false, error: "No update available to download. Check for updates first." };
     }
 
     state.state = "downloading";
     state.error = undefined;
-    broadcastState(mainWindow, state);
-
-    autoUpdater.on("download-progress", (progress: ProgressInfo) => {
-      const payload: UpdaterProgressPayload = {
-        percent: Math.round((progress.bytesPerSecond > 0 ? (progress.transferred / progress.total) * 100 : 0)),
-        bytesDownloaded: progress.transferred,
-        totalBytes: progress.total,
-        speedBytesPerSecond: progress.bytesPerSecond,
-        phase: "downloading",
-      };
-      state.progress = payload;
-      broadcastProgress(mainWindow, payload);
-    });
+    broadcastState(getMainWindow(), state);
 
     try {
       await autoUpdater.downloadUpdate();
 
       state.state = "downloaded";
       state.progress = { percent: 100, bytesDownloaded: 0, totalBytes: 0, speedBytesPerSecond: 0, phase: "verifying" };
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
 
       return { success: true };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown download error";
       state.state = "error";
       state.error = errorMessage;
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
       return { success: false, error: errorMessage };
-    } finally {
-      autoUpdater.removeAllListeners("download-progress");
     }
   };
 
@@ -203,19 +240,19 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
 
     state.state = "installing";
-    broadcastState(mainWindow, state);
+    broadcastState(getMainWindow(), state);
 
     try {
       const restartNow = request?.restartNow ?? true;
       autoUpdater.quitAndInstall(restartNow, restartNow);
       state.state = "installed";
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
       return { success: true };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown install error";
       state.state = "error";
       state.error = errorMessage;
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
       return { success: false, error: errorMessage };
     }
   };
@@ -227,6 +264,8 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       latestVersion: state.latestVersion,
       channel: state.channel,
       autoCheck: state.autoCheck,
+      supported: updatesSupported,
+      unsupportedReason,
       lastChecked: state.lastChecked,
       error: state.error,
       progress: state.progress,
@@ -241,11 +280,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
 
     state.channel = request.channel;
+    updaterSettings.set("channel", request.channel);
     autoUpdater.allowPrerelease = request.channel === "beta";
 
-    if (mainWindow) {
-      broadcastState(mainWindow, state);
-    }
+    broadcastState(getMainWindow(), state);
 
     return { success: true };
   };
@@ -254,10 +292,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     assertValidIpcSender(event);
 
     state.autoCheck = request.enabled === true;
+    updaterSettings.set("autoCheck", state.autoCheck);
 
-    if (mainWindow) {
-      broadcastState(mainWindow, state);
-    }
+    broadcastState(getMainWindow(), state);
 
     return { success: true };
   };
@@ -272,18 +309,37 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
     state.state = "downloaded";
     state.latestVersion = info.version;
-    broadcastState(mainWindow, state);
+    broadcastState(getMainWindow(), state);
+  });
+
+  autoUpdater.on("download-progress", (progress: ProgressInfo) => {
+    const payload: UpdaterProgressPayload = {
+      percent: progress.total > 0 ? Math.round((progress.transferred / progress.total) * 100) : 0,
+      bytesDownloaded: progress.transferred,
+      totalBytes: progress.total,
+      speedBytesPerSecond: progress.bytesPerSecond,
+      phase: "downloading",
+    };
+    state.progress = payload;
+    broadcastProgress(getMainWindow(), payload);
   });
 
   autoUpdater.on("error", (error: Error) => {
     if (state.state !== "downloading" && state.state !== "installing") {
       state.state = "error";
       state.error = error.message;
-      broadcastState(mainWindow, state);
+      broadcastState(getMainWindow(), state);
     }
   });
 
+  const startupCheck = app.isPackaged && state.autoCheck ? setTimeout(() => void checkAndNotify(), 15_000) : undefined;
+  const periodicCheck = app.isPackaged ? setInterval(() => {
+    if (state.autoCheck) void checkAndNotify();
+  }, 6 * 60 * 60 * 1000) : undefined;
+
   return () => {
+    if (startupCheck) clearTimeout(startupCheck);
+    if (periodicCheck) clearInterval(periodicCheck);
     main.removeHandler(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES);
     main.removeHandler(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE);
     main.removeHandler(UPDATER_IPC_CHANNELS.INSTALL_UPDATE);

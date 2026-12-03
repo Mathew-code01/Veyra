@@ -1,102 +1,30 @@
-#!/usr/bin/env node
-// ============================================================================
-// SCRIPT: generate-icons.js
-//
-// PURPOSE:
-// Generates all required icon formats for VEYRA Desktop from a source SVG.
-// Requires: sharp (npm install sharp) and optionally rsvg-convert for SVG->PNG.
-//
-// Usage: node scripts/generate-icons.js
-// ============================================================================
-
-import { writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import sharp from "sharp";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const source = resolve("build/icon.svg");
+const output = resolve("build/icons");
+mkdirSync(output, { recursive: true });
 
-const ICON_SIZES = {
-  ico: [16, 24, 32, 48, 64, 128, 256],
-  icns: [16, 32, 64, 128, 256, 512, 1024],
-  png: [16, 32, 48, 64, 96, 128, 256, 512, 1024],
-};
-
-const SOURCE_SVG = resolve(__dirname, "../build/icon.svg");
-const BUILD_DIR = resolve(__dirname, "../build");
-const ICON_DIR = resolve(BUILD_DIR, "icons");
-
-async function generateIcons() {
-  console.log("[VEYRA] Generating icons...");
-
-  if (!existsSync(SOURCE_SVG)) {
-    throw new Error(`Source SVG not found: ${SOURCE_SVG}`);
-  }
-
-  mkdirSync(ICON_DIR, { recursive: true });
-
-  // Generate PNGs for all sizes
-  for (const size of ICON_SIZES.png) {
-    const outputPath = resolve(ICON_DIR, `icon-${size}x${size}.png`);
-    await sharp(SOURCE_SVG)
-      .resize(size, size)
-      .png()
-      .toFile(outputPath);
-    console.log(`  Generated ${outputPath}`);
-  }
-
-  // Generate ICO (Windows)
-  const icoBuffers = await Promise.all(
-    ICON_SIZES.ico.map((size) =>
-      sharp(SOURCE_SVG)
-        .resize(size, size)
-        .png()
-        .toBuffer()
-    )
-  );
-
-  // Note: sharp doesn't directly support ICO output, so we write the largest PNG as icon.png
-  // and the build process will need to convert it. For production, use a proper ICO tool.
-  const largestIco = await sharp(SOURCE_SVG).resize(256, 256).png().toBuffer();
-  writeFileSync(resolve(BUILD_DIR, "icon.png"), largestIco);
-  console.log(`  Generated ${resolve(BUILD_DIR, "icon.png")} (largest for ICO conversion)`);
-
-  // Generate ICNS (macOS) - we create the iconset directory
-  const iconsetDir = resolve(ICON_DIR, "icon.iconset");
-  mkdirSync(iconsetDir, { recursive: true });
-
-  for (const size of ICON_SIZES.icns) {
-    const outputPath = resolve(iconsetDir, `icon_${size}x${size}.png`);
-    await sharp(SOURCE_SVG)
-      .resize(size, size)
-      .png()
-      .toFile(outputPath);
-    console.log(`  Generated ${outputPath}`);
-  }
-
-  // For @2x variants
-  for (const size of [16, 32, 64, 128, 256, 512]) {
-    const doubleSize = size * 2;
-    if (ICON_SIZES.icns.includes(doubleSize)) {
-      const outputPath = resolve(iconsetDir, `icon_${size}x${size}@2x.png`);
-      await sharp(SOURCE_SVG)
-        .resize(doubleSize, doubleSize)
-        .png()
-        .toFile(outputPath);
-      console.log(`  Generated ${outputPath}`);
-    }
-  }
-
-  console.log("[VEYRA] Icon generation complete!");
-  console.log("");
-  console.log("Next steps:");
-  console.log("  1. For Windows ICO: Use a tool like 'png2ico' or 'icotool' to convert PNGs to .ico");
-  console.log("  2. For macOS ICNS: Run 'iconutil -c icns build/icons/icon.iconset' on macOS");
-  console.log("  3. For Linux: Use the PNG files directly");
+for (const size of [16, 24, 32, 48, 64, 96, 128, 256, 512, 1024]) {
+  await sharp(source).resize(size, size).png().toFile(resolve(output, `${size}x${size}.png`));
 }
+copyFileSync(resolve(output, "1024x1024.png"), resolve(output, "icon.png"));
 
-generateIcons().catch((error) => {
-  console.error("[VEYRA] Icon generation failed:", error);
-  process.exit(1);
-});
+const png = readFileSync(resolve(output, "256x256.png"));
+const header = Buffer.alloc(22);
+header.writeUInt16LE(0, 0);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(1, 4);
+header.writeUInt8(0, 6); // 0 encodes a 256 px dimension in ICO.
+header.writeUInt8(0, 7);
+header.writeUInt8(0, 8);
+header.writeUInt8(0, 9);
+header.writeUInt16LE(1, 10);
+header.writeUInt16LE(32, 12);
+header.writeUInt32LE(png.length, 14);
+header.writeUInt32LE(22, 18);
+writeFileSync(resolve(output, "icon.ico"), Buffer.concat([header, png]));
+
+// Electron Builder accepts PNG for macOS and creates its ICNS packaging input.
+console.log("Generated VEYRA PNG and Windows ICO assets in build/icons.");

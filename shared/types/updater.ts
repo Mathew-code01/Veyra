@@ -42,6 +42,7 @@ export interface UpdaterStatus {
   readonly state:
     | "idle"
     | "checking"
+    | "available"
     | "downloading"
     | "downloaded"
     | "installing"
@@ -51,6 +52,8 @@ export interface UpdaterStatus {
   readonly latestVersion?: string;
   readonly channel: "stable" | "beta";
   readonly autoCheck: boolean;
+  readonly supported?: boolean;
+  readonly unsupportedReason?: string;
   readonly lastChecked?: string;
   readonly error?: string;
   readonly progress?: UpdaterProgressEvent;
