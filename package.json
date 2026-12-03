@@ -6,6 +6,10 @@
   "author": {
     "name": "Veyra"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mathew-code01/Veyra.git"
+  },
   "license": "UNLICENSED",
   "type": "module",
   "main": "dist-electron/desktop/main/index.cjs",
