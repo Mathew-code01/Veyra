@@ -36,6 +36,7 @@ import {
   errorMessage,
   isSetupComplete,
   needsLocalSetup,
+  normalizeModes,
   persistOnboardingPreferences,
   readModesPreference,
   requiresAccount,
@@ -47,11 +48,33 @@ import {
 const STEP_ICONS = [Sparkles, UserRound, WandSparkles, ShieldCheck, CheckCircle2] as const;
 
 type LoadState = HardwareLoadResult | { readonly state: "idle" | "loading" };
+const ONBOARDING_PROGRESS_KEY = "veyra:onboarding-step";
+const ONBOARDING_DRAFT_MODES_KEY = "veyra:onboarding-draft-modes";
 
 export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   const navigate = useNavigate();
-  const [step, setStep] = useState(() => clampStep(initialStep));
-  const [modes, setModes] = useState<OnboardingMode[]>(() => readModesPreference());
+  const [step, setStep] = useState(() => {
+    if (initialStep !== 0) return clampStep(initialStep);
+    try {
+      const saved = Number(window.localStorage.getItem(ONBOARDING_PROGRESS_KEY));
+      if (Number.isInteger(saved) && saved > 0) return clampStep(saved);
+    } catch {
+      // Setup remains usable when browser storage is unavailable.
+    }
+    return clampStep(initialStep);
+  });
+  const [modes, setModes] = useState<OnboardingMode[]>(() => {
+    try {
+      const draft = window.localStorage.getItem(ONBOARDING_DRAFT_MODES_KEY);
+      if (draft) {
+        const parsed: unknown = JSON.parse(draft);
+        return normalizeModes(parsed);
+      }
+    } catch {
+      // Fall back to the last completed setup preference.
+    }
+    return readModesPreference();
+  });
   const [authenticated, setAuthenticated] = useState(false);
   const [accountEmail, setAccountEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,6 +112,22 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   }, []);
 
   useEffect(() => subscribeHardwareInstallProgress(setProgress), []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ONBOARDING_PROGRESS_KEY, String(step));
+    } catch {
+      // Progress persistence is best-effort; it must not block setup.
+    }
+  }, [step]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ONBOARDING_DRAFT_MODES_KEY, JSON.stringify(modes));
+    } catch {
+      // Draft preferences are best-effort and do not block setup.
+    }
+  }, [modes]);
 
   const loadAssessment = useCallback(async (forceRefresh = false) => {
     setLoad({ state: "loading" });
@@ -206,6 +245,12 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
     }
     setWarning("");
     persistOnboardingPreferences(modes);
+    try {
+      window.localStorage.removeItem(ONBOARDING_PROGRESS_KEY);
+      window.localStorage.removeItem(ONBOARDING_DRAFT_MODES_KEY);
+    } catch {
+      // Completing setup does not depend on browser storage availability.
+    }
     window.dispatchEvent(new Event("veyra:setup-complete"));
     navigate("/", { replace: true });
   };

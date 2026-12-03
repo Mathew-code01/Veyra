@@ -79,26 +79,38 @@ export function Dashboard() {
 
   return (
     <PageContainer>
-      <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">Your workspace</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-[-0.02em] text-foreground">Overview</h1>
-          <p className="mt-1 text-sm text-ink-muted">Your session readiness and recent practice, in one place.</p>
+      <header className="dashboard-hero relative mb-6 overflow-hidden rounded-[20px] bg-[#292638] px-6 py-7 text-white sm:px-8 sm:py-9">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border border-white/[0.08] sm:right-[15%]" />
+        <div aria-hidden="true" className="pointer-events-none absolute -right-2 -top-14 h-52 w-52 rounded-full border border-white/[0.08] sm:right-[19%]" />
+        <div className="relative z-10 max-w-xl">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#c6bff0]">Your interview workspace</p>
+          <h1 className="mt-3 text-[28px] font-semibold leading-tight tracking-[-0.04em] sm:text-[34px]">Prepare with a clearer head.</h1>
+          <p className="mt-2 max-w-md text-sm leading-6 text-white/65">Build your stories, rehearse your answers, and keep your interview context close at hand.</p>
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            <Link to="/interview/setup"><Button className="bg-white text-[#292638] hover:bg-[#eeeaf9]">Start a practice <ArrowRight size={15} /></Button></Link>
+            <Link to="/live" className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-white/20 px-4 text-sm font-medium text-white transition hover:bg-white/10"><Mic size={14} /> Open Live Copilot</Link>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/interview/setup"><Button variant="outline">Practice</Button></Link>
-          <Link to="/live"><Button>Start Live Copilot <ArrowRight size={15} /></Button></Link>
+        <div className="relative mt-7 hidden h-24 max-w-[370px] sm:block lg:absolute lg:bottom-0 lg:right-8 lg:mt-0 lg:h-32">
+          <div className="absolute bottom-0 right-0 h-[90px] w-[240px] rotate-[-5deg] rounded-t-[14px] border border-white/15 bg-white/[0.07] p-3 shadow-2xl backdrop-blur-sm">
+            <div className="flex items-center gap-2"><span className="h-5 w-5 rounded-md bg-[#8172d6]"/><span className="h-1.5 w-20 rounded bg-white/70"/><span className="ml-auto h-1.5 w-8 rounded bg-white/20"/></div>
+            <div className="mt-3 h-1.5 w-[82%] rounded bg-white/20"/><div className="mt-2 h-1.5 w-[61%] rounded bg-white/10"/>
+          </div>
+          <div className="absolute bottom-4 right-[150px] h-[74px] w-[190px] rotate-[4deg] rounded-t-[12px] border border-white/15 bg-[#39354a] p-3 shadow-xl">
+            <div className="flex items-center gap-2 text-[9px] text-white/65"><span className="h-1.5 w-1.5 rounded-full bg-[#8cc9ad]"/>Practice session</div>
+            <div className="mt-3 h-1.5 w-[75%] rounded bg-white/25"/><div className="mt-2 h-1.5 w-[48%] rounded bg-white/15"/>
+          </div>
         </div>
       </header>
 
-      <section aria-label="Workspace status" className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Workspace status" className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatusCard icon={Sparkles} label="Execution mode" value={provider?.executionMode ?? (providerError ? "Unavailable" : "Loading…")} detail="Current AI preference" />
         <StatusCard icon={ShieldCheck} label="Configured providers" value={provider ? `${configuredProviders} of ${providerCount}` : providerError ? "Unavailable" : "Loading…"} detail={providerError ?? "Credentials remain in secure desktop storage."} />
         <StatusCard icon={Cpu} label="Local runtime" value={hardware ? hardware.localRuntimeReady ? "Ready" : "Not ready" : hardwareError ? "Unavailable" : "Checking…"} detail={hardware ? hardware.runtimeNames.length ? hardware.runtimeNames.join(", ") : "No available runtime reported." : hardwareError ?? "Checking this device…"} />
         <StatusCard icon={Mic} label="Capture" value="User controlled" detail="Microphone and screen capture start only when you enable a feature." />
       </section>
 
-      <section aria-label="Get started" className="mb-4 grid gap-4 lg:grid-cols-2">
+      <section aria-label="Get started" className="mb-6 grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
         <Card>
           <CardHeader className="gap-3">
             <div className="flex items-center gap-2 text-brand-strong"><Mic size={17} /><h2 className="text-base font-semibold text-foreground">Live Copilot</h2></div>
@@ -117,7 +129,7 @@ export function Dashboard() {
         </Card>
       </section>
 
-      <Card>
+      <Card className="border-[#e8e6ef] shadow-[0_8px_30px_-24px_rgba(34,29,57,.25)]">
         <CardHeader className="flex-row items-center justify-between">
           <div className="flex items-center gap-2 text-brand-strong"><History size={17} /><h2 className="text-base font-semibold text-foreground">Recent sessions</h2></div>
           <Link to="/history" className="text-xs font-medium text-brand-strong hover:underline">View history</Link>

@@ -13,6 +13,7 @@ import {
   UserRound,
   CircleUserRound,
   ClipboardCheck,
+  PanelLeftClose,
 } from "lucide-react";
 
 import { NavLink } from "react-router-dom";
@@ -68,18 +69,19 @@ const navigation = [
 export function Sidebar() {
   return (
     <>
-    <aside className="hidden h-screen w-[236px] shrink-0 border-r border-border bg-white lg:flex lg:flex-col">
-      <div className="flex h-16 items-center gap-3 border-b border-border px-5">
+    <aside className="hidden h-screen w-[224px] shrink-0 flex-col border-r border-[#e8e9ed] bg-[#fbfbfc] lg:flex">
+      <div className="flex h-[68px] items-center gap-3 border-b border-[#ececf0] px-5">
         <img src="./veyra-mark.svg" alt="" className="h-8 w-8 shrink-0" />
 
         <div>
-          <p className="text-sm font-semibold">Veyra</p>
+          <p className="text-[14px] font-semibold tracking-[-0.02em] text-[#20212a]">VEYRA</p>
 
-          <p className="text-[10px] text-slate-500">Interview Copilot</p>
+          <p className="text-[10px] tracking-[0.04em] text-[#858690]">INTERVIEW STUDIO</p>
         </div>
       </div>
 
-      <nav className="flex-1 space-y-1 p-3">
+      <div className="px-5 pb-2 pt-6 text-[9px] font-semibold uppercase tracking-[0.16em] text-[#a0a1a9]">Workspace</div>
+      <nav className="flex-1 space-y-1 px-3">
         {navigation.map((item) => {
           const Icon = item.icon;
 
@@ -90,11 +92,11 @@ export function Sidebar() {
               end={item.path === "/"}
               className={({ isActive }) =>
                 cn(
-                  "flex h-10 items-center gap-3 rounded-lg px-3",
-                  "text-sm transition-colors",
+                  "group relative flex h-10 items-center gap-3 rounded-[10px] px-3",
+                  "text-[13px] font-medium transition-colors duration-150",
                   isActive
-                    ? "bg-[#EAE4FF] text-[#5638C4] ring-1 ring-[#D6CBFF]"
-                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-950",
+                    ? "bg-[#efedff] text-[#543fc0]"
+                    : "text-[#737580] hover:bg-[#f0f0f3] hover:text-[#282932]",
                 )
               }
             >
@@ -106,16 +108,16 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="border-t border-border p-3">
+      <div className="border-t border-[#ececf0] p-3">
         <NavLink
           to="/settings"
           className={({ isActive }) =>
             cn(
-              "flex h-10 items-center gap-3 rounded-lg px-3",
-              "text-sm transition-colors",
+              "flex h-10 items-center gap-3 rounded-[10px] px-3",
+              "text-[13px] font-medium transition-colors duration-150",
               isActive
-                ? "bg-[#EAE4FF] text-[#5638C4] ring-1 ring-[#D6CBFF]"
-                : "text-slate-500 hover:bg-slate-100 hover:text-slate-950",
+                ? "bg-[#efedff] text-[#543fc0]"
+                : "text-[#737580] hover:bg-[#f0f0f3] hover:text-[#282932]",
             )
           }
         >
@@ -125,7 +127,7 @@ export function Sidebar() {
         </NavLink>
       </div>
     </aside>
-    <nav aria-label="Primary navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-2 shadow-[0_-8px_28px_-24px_rgba(15,23,42,0.45)] backdrop-blur lg:hidden">
+    <nav aria-label="Primary navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[#e8e9ed] bg-[#fbfbfc]/95 px-1 pb-[env(safe-area-inset-bottom)] pt-2 backdrop-blur lg:hidden">
       {navigation.filter((item) => ["/", "/practice", "/assessments", "/live", "/history", "/account"].includes(item.path)).map((item) => {
         const Icon = item.icon;
         return <NavLink key={item.path} to={item.path} end={item.path === "/"} className={({ isActive }) => cn("flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-medium", isActive ? "text-indigo-800" : "text-slate-500")}>
