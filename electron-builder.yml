@@ -24,7 +24,7 @@ asarUnpack:
 
 npmRebuild: false
 
-compression: maximum
+compression: normal
 
 win:
   icon: build/icons/icon.ico
