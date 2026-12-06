@@ -4,12 +4,10 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { InstallationGuidance } from "@/components/onboarding/InstallationGuidance";
 import { PageContainer } from "@/components/layout/PageContainer";
-import { PageHeader } from "@/components/layout/PageHeader";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Bot, Cpu, ExternalLink, KeyRound, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 
 import { UpdatesSettings } from "./UpdatesSettings";
-import { PrivacySettings } from "./PrivacySettings";
 
 import type {
   ProviderStatus,
@@ -378,12 +376,6 @@ const SECTIONS = [
     icon: Bot,
   },
   {
-    id: "privacy",
-    label: "Privacy & permissions",
-    description: "Capture and device access",
-    icon: ShieldCheck,
-  },
-  {
     id: "updates",
     label: "Updates",
     description: "Release channel and installs",
@@ -408,11 +400,13 @@ export function Settings() {
 
   return (
     <PageContainer className="space-y-6 py-6 sm:py-7">
-      <PageHeader
-        eyebrow="Preferences"
-        title="Settings"
-        description="Everything that affects how VEYRA runs on this device, in one place."
-      />
+      <header className="border-b border-[#e7e7ec] pb-5">
+        <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#85848f]">Preferences</p>
+        <h1 className="mt-1 text-[27px] font-semibold tracking-[-.035em] text-[#292638]">Settings</h1>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-[#777783]">
+          Everything that affects how VEYRA runs on this device, in one place.
+        </p>
+      </header>
 
       <div className="grid gap-5 lg:grid-cols-[236px_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-[76px] lg:self-start">
@@ -461,7 +455,6 @@ export function Settings() {
 
         <section aria-label="Settings content" className="min-w-0">
           {section === "ai" && <AiProviderSettings />}
-          {section === "privacy" && <PrivacySettings />}
           {section === "updates" && <UpdatesSettings />}
         </section>
       </div>
