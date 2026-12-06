@@ -17,17 +17,21 @@ const panel =
   "rounded-xl border border-[#E2E5EF] bg-white p-5 shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)]";
 
 export function UpdatesSettings() {
-  const [currentVersion, setCurrentVersion] = useState("0.5.6");
+  const [currentVersion, setCurrentVersion] = useState("0.5.7");
   const [channel, setChannel] = useState<"stable" | "beta">("stable");
   const [autoCheck, setAutoCheck] = useState(true);
   const [checking, setChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [progressDetails, setProgressDetails] = useState("");
   const [status, setStatus] = useState<"up-to-date" | "available" | "downloading" | "downloaded" | "installing" | "error">("up-to-date");
+  const [installQueued, setInstallQueued] = useState(false);
   const [lastChecked, setLastChecked] = useState("Never");
   const [platformName, setPlatformName] = useState("Windows (x64)");
   const [latestVersion, setLatestVersion] = useState("");
   const [releaseNotes, setReleaseNotes] = useState("");
+  const [minimumSupportedVersion, setMinimumSupportedVersion] = useState("");
+  const [updateRequired, setUpdateRequired] = useState(false);
   const [error, setError] = useState("");
   const [updatesSupported, setUpdatesSupported] = useState(true);
   const [unsupportedReason, setUnsupportedReason] = useState("");
@@ -68,7 +72,9 @@ export function UpdatesSettings() {
           if (active && result) {
             if (result.latestVersion && result.latestVersion !== result.currentVersion) {
               setLatestVersion(result.latestVersion);
-              if (result.state === "downloaded") {
+              if (result.state === "available") {
+                setStatus("available");
+              } else if (result.state === "downloaded") {
                 setStatus("downloaded");
               } else if (result.state === "downloading") {
                 setStatus("downloading");
@@ -80,9 +86,14 @@ export function UpdatesSettings() {
                 setStatus("error");
                 setError(result.error ?? "Unknown error");
               }
+            } else if (result.state === "error") {
+              setStatus("error");
+              setError(result.error ?? "Unknown error");
             }
             setChannel(result.channel);
             setAutoCheck(result.autoCheck);
+            setMinimumSupportedVersion(result.minimumSupportedVersion ?? "");
+            setUpdateRequired(result.updateRequired === true);
             setUpdatesSupported(result.supported !== false);
             setUnsupportedReason(result.unsupportedReason ?? "");
             if (result.lastChecked) {
@@ -102,39 +113,58 @@ export function UpdatesSettings() {
           if (active) {
             setDownloading(true);
             setDownloadProgress(progress.percent);
+            if (progress.totalBytes > 0) {
+              const downloadedMb = (progress.bytesDownloaded / (1024 * 1024)).toFixed(1);
+              const totalMb = (progress.totalBytes / (1024 * 1024)).toFixed(1);
+              setProgressDetails(`${downloadedMb} / ${totalMb} MB`);
+            }
             setStatus("downloading");
           }
         });
       }
       if (window.veyra?.updater?.onStateChange) {
-        unsubscribeState = window.veyra.updater.onStateChange((status) => {
+        unsubscribeState = window.veyra.updater.onStateChange((nextStatus) => {
           if (active) {
-            if (status.latestVersion && status.latestVersion !== status.currentVersion) {
-              setLatestVersion(status.latestVersion);
+            if (nextStatus.latestVersion && nextStatus.latestVersion !== nextStatus.currentVersion) {
+              setLatestVersion(nextStatus.latestVersion);
               setReleaseNotes("");
+            } else if (!nextStatus.latestVersion) {
+              setLatestVersion("");
             }
-            setChannel(status.channel);
-            setAutoCheck(status.autoCheck);
-            if (status.lastChecked) {
-              const date = new Date(status.lastChecked);
+            setChannel(nextStatus.channel);
+            setAutoCheck(nextStatus.autoCheck);
+            setMinimumSupportedVersion(nextStatus.minimumSupportedVersion ?? "");
+            setUpdateRequired(nextStatus.updateRequired === true);
+            setUpdatesSupported(nextStatus.supported !== false);
+            setUnsupportedReason(nextStatus.unsupportedReason ?? "");
+            if (nextStatus.lastChecked) {
+              const date = new Date(nextStatus.lastChecked);
               setLastChecked(date.toLocaleString());
             }
-            if (status.state === "downloaded") {
+            if (nextStatus.state === "checking") {
+              setChecking(true);
+            } else {
+              setChecking(false);
+            }
+            if (nextStatus.state === "available") {
+              setDownloading(false);
+              setStatus("available");
+            } else if (nextStatus.state === "downloaded") {
               setDownloading(false);
               setStatus("downloaded");
-            } else if (status.state === "downloading") {
+            } else if (nextStatus.state === "downloading") {
               setDownloading(true);
               setStatus("downloading");
-            } else if (status.state === "installing") {
+            } else if (nextStatus.state === "installing") {
               setDownloading(false);
               setStatus("installing");
-            } else if (status.state === "error") {
+            } else if (nextStatus.state === "error") {
               setDownloading(false);
               setStatus("error");
-              setError(status.error ?? "Unknown error");
-            } else if (status.state === "idle") {
+              setError(nextStatus.error ?? "Unknown error");
+            } else if (nextStatus.state === "idle") {
               setDownloading(false);
-              if (!status.latestVersion || status.latestVersion === status.currentVersion) {
+              if (!nextStatus.latestVersion || nextStatus.latestVersion === nextStatus.currentVersion) {
                 setStatus("up-to-date");
               }
             }
@@ -174,10 +204,13 @@ export function UpdatesSettings() {
           if (result.data.hasUpdate) {
             setLatestVersion(result.data.latestVersion);
             setReleaseNotes(result.data.releaseNotes ?? "");
+            setMinimumSupportedVersion(result.data.minimumSupportedVersion ?? "");
+            setUpdateRequired(result.data.updateRequired === true);
             setStatus("available");
           } else {
             setStatus("up-to-date");
             setLatestVersion("");
+            setUpdateRequired(false);
           }
           const date = new Date();
           setLastChecked(date.toLocaleString());
@@ -219,10 +252,28 @@ export function UpdatesSettings() {
     }
   };
 
-  const handleInstall = async () => {
+  const handleInstall = async (restartNow = true) => {
+    setError("");
+    if (!restartNow) {
+      try {
+        if (window.veyra?.updater?.installUpdate) {
+          const result = await window.veyra.updater.installUpdate(false);
+          if (!result.success) {
+            setError(result.error ?? "Failed to queue update installation");
+            setStatus("error");
+            return;
+          }
+          setInstallQueued(true);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to queue update installation");
+        setStatus("error");
+      }
+      return;
+    }
+
     setStatus("installing");
     setDownloading(false);
-    setError("");
     try {
       if (window.veyra?.updater?.installUpdate) {
         const result = await window.veyra.updater.installUpdate(true);
@@ -241,10 +292,15 @@ export function UpdatesSettings() {
     setChannel(newChannel);
     try {
       if (window.veyra?.updater?.setChannel) {
-        await window.veyra.updater.setChannel(newChannel);
+        const result = await window.veyra.updater.setChannel(newChannel);
+        if (!result.success) {
+          setChannel(channel);
+          setError(result.error ?? "Failed to change update channel");
+        }
       }
-    } catch {
-      // Ignore channel change errors
+    } catch (err) {
+      setChannel(channel);
+      setError(err instanceof Error ? err.message : "Failed to change update channel");
     }
   };
 
@@ -252,10 +308,15 @@ export function UpdatesSettings() {
     setAutoCheck(enabled);
     try {
       if (window.veyra?.updater?.setAutoCheck) {
-        await window.veyra.updater.setAutoCheck(enabled);
+        const result = await window.veyra.updater.setAutoCheck(enabled);
+        if (!result.success) {
+          setAutoCheck(autoCheck);
+          setError(result.error ?? "Failed to update automatic check setting");
+        }
       }
-    } catch {
-      // Ignore auto-check change errors
+    } catch (err) {
+      setAutoCheck(autoCheck);
+      setError(err instanceof Error ? err.message : "Failed to update automatic check setting");
     }
   };
 
@@ -283,8 +344,14 @@ export function UpdatesSettings() {
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
                   v{currentVersion}
                 </span>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
-                  Stable Channel
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                    channel === "beta"
+                      ? "border-amber-200 bg-amber-50 text-amber-800"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  }`}
+                >
+                  {channel === "beta" ? "Beta Channel" : "Stable Channel"}
                 </span>
               </div>
               <p className="mt-1 text-xs text-[#4E5A7E]">
@@ -310,6 +377,17 @@ export function UpdatesSettings() {
           </div>
         </div>
 
+        {updateRequired && (
+          <div className="mt-4 flex gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950" role="alert">
+            <AlertCircle size={18} className="mt-0.5 shrink-0" />
+            <p>
+              VEYRA {currentVersion} is below the minimum supported version {minimumSupportedVersion}.
+              Start no new interview until the required update is installed. Active sessions are not interrupted;
+              use the update action above to download it.
+            </p>
+          </div>
+        )}
+
         {/* Update Available */}
         {(status === "available" || status === "downloaded") && latestVersion && (
           <div className="mt-4 rounded-lg border border-indigo-100 bg-[#F8F7FF] p-4">
@@ -328,7 +406,12 @@ export function UpdatesSettings() {
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Button size="sm" onClick={() => void (status === "downloaded" ? handleInstall() : handleDownload())} disabled={downloading}>
+                {status === "downloaded" && (
+                  <Button size="sm" variant="outline" onClick={() => void handleInstall(false)}>
+                    <span>{installQueued ? "Queued for quit" : "Install later"}</span>
+                  </Button>
+                )}
+                <Button size="sm" onClick={() => void (status === "downloaded" ? handleInstall(true) : handleDownload())} disabled={downloading}>
                   {status === "downloaded" ? <ArrowUpCircle size={13} /> : <Download size={13} />}
                   <span>{downloading ? "Downloading…" : status === "downloaded" ? "Restart to install" : "Download update"}</span>
                 </Button>
@@ -354,9 +437,12 @@ export function UpdatesSettings() {
         {/* Downloading */}
         {status === "downloading" && (
           <div className="mt-4 rounded-lg border border-indigo-100 bg-[#F8F7FF] p-4">
-            <div className="flex items-center gap-2 text-sm text-indigo-700">
-              <Download size={16} className="animate-spin" />
-              <span>Downloading update… {downloadProgress}%</span>
+            <div className="flex items-center justify-between text-sm text-indigo-700">
+              <div className="flex items-center gap-2">
+                <Download size={16} className="animate-spin" />
+                <span>Downloading update… {downloadProgress}%</span>
+              </div>
+              {progressDetails && <span className="text-xs text-[#4E5A7E]">{progressDetails}</span>}
             </div>
             <div className="mt-2 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
@@ -390,9 +476,22 @@ export function UpdatesSettings() {
 
         {/* Error state */}
         {status === "error" && error && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg border border-red-100 bg-red-50/60 p-3 text-xs text-red-900">
-            <AlertCircle size={15} className="shrink-0 text-red-600" />
-            <span>{error}</span>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-100 bg-red-50/60 p-3 text-xs text-red-900">
+            <div className="flex items-center gap-2">
+              <AlertCircle size={15} className="shrink-0 text-red-600" />
+              <span>{error}</span>
+            </div>
+            {updatesSupported && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void (latestVersion ? handleDownload() : checkForUpdates())}
+                disabled={checking || downloading}
+              >
+                <RefreshCw size={12} />
+                <span>Retry</span>
+              </Button>
+            )}
           </div>
         )}
 

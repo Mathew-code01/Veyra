@@ -18,6 +18,7 @@ import { ReliabilityManager } from "../../core/reliability";
 import type { ModelSystem } from "./ModelSystem";
 
 import { HardwareService } from "../services/ai/HardwareService";
+import { getRequiredUpdateMessage } from "../services/update-policy";
 
 import { activeProfileService } from "./activeProfile";
 import { initializeActiveProfile } from "./activeProfile";
@@ -713,6 +714,7 @@ async function initializeApplicationServices(): Promise<void> {
   cleanupPracticeIpc = registerPracticeIpc({
     practiceEngine: practiceSessionEngine,
     getActiveProfileId: () => activeProfileService.getActiveProfile(),
+    getUpdateRequiredMessage: () => getRequiredUpdateMessage(app.getVersion()),
     ipcMain,
   });
   interviewRuntime = new UnifiedInterviewRuntime({
@@ -743,6 +745,7 @@ async function initializeApplicationServices(): Promise<void> {
   cleanupInterviewRuntimeIpc = registerInterviewRuntimeIpc({
     runtime: interviewRuntime,
     getActiveProfileId: () => activeProfileService.getActiveProfile(),
+    getUpdateRequiredMessage: () => getRequiredUpdateMessage(app.getVersion()),
     ipcMain,
   });
 
@@ -848,9 +851,19 @@ async function initializeApplicationServices(): Promise<void> {
     websiteUrl: process.env.VEYRA_WEBSITE_URL,
   });
 
-  let cleanupUpdaterIpc = registerUpdaterIpc({ mainWindow: () => getMainWindow() });
+  cleanupUpdaterIpc = registerUpdaterIpc({
+    mainWindow: () => getMainWindow(),
+    isSessionActive: () => {
+      try {
+        return sessionRepo.listActiveSessions().length > 0;
+      } catch (error) {
+        console.error("[Updater] Unable to inspect active sessions; blocking update installation.", error);
+        return true;
+      }
+    },
+  });
 
-  let cleanupAppIpc = registerAppIpc(ipcMain);
+  cleanupAppIpc = registerAppIpc(ipcMain);
 
   registerOverlayIpc(ipcMain);
 }

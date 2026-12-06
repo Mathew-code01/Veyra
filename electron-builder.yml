@@ -19,12 +19,13 @@ extraMetadata:
 
 asar: true
 asarUnpack:
-  - node_modules/sharp/**/*
-  - node_modules/@img/**/*
+  - node_modules/better-sqlite3/**/*
+  - node_modules/onnxruntime-node/**/*
 
 npmRebuild: false
 
 compression: normal
+detectUpdateChannel: true
 
 win:
   icon: build/icons/icon.ico
@@ -35,7 +36,6 @@ win:
     - target: portable
       arch:
         - x64
-  verifyUpdateCodeSignature: false
   artifactName: Veyra-Setup-${version}.${ext}
 
 nsis:
@@ -43,6 +43,7 @@ nsis:
   perMachine: false
   allowElevation: true
   allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
   createDesktopShortcut: always
   createStartMenuShortcut: true
   shortcutName: Veyra
@@ -54,7 +55,7 @@ portable:
   artifactName: Veyra-Portable-${version}.${ext}
 
 mac:
-  icon: build/icons/icon.png
+  icon: build/icons/icon.icns
   target:
     - target: dmg
       arch:
@@ -94,6 +95,9 @@ linux:
       arch:
         - x64
     - target: rpm
+      arch:
+        - x64
+    - target: tar.gz
       arch:
         - x64
   category: Office

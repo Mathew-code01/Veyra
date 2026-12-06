@@ -70,6 +70,27 @@ describe("registerInterviewRuntimeIpc", () => {
     expect(runtime.cancelSession).toHaveBeenCalledWith("s1", "user");
   });
 
+  it("blocks starting a new session when an update is required but still allows an existing session to resume", async () => {
+    cleanup();
+    const gated = makeIpcMain();
+    const gatedCleanup = registerInterviewRuntimeIpc({
+      runtime,
+      getActiveProfileId: () => "p1",
+      getUpdateRequiredMessage: () => "Update VEYRA before starting another interview.",
+      ipcMain: gated.ipcMain,
+    });
+
+    const start = await gated.handlers.get(IPC_CHANNELS.RUNTIME_START_SESSION)(sender, { sessionId: "s1" });
+    expect(start.success).toBe(false);
+    expect(start.error.message).toMatch(/update VEYRA/i);
+    expect(runtime.startSession).not.toHaveBeenCalled();
+
+    const resumed = await gated.handlers.get(IPC_CHANNELS.RUNTIME_RESUME_SESSION)(sender, { sessionId: "s1" });
+    expect(resumed.success).toBe(true);
+    expect(runtime.resumeSession).toHaveBeenCalledWith("s1");
+    gatedCleanup();
+  });
+
   it("processes questions and submits answers through canonical runtime", async () => {
     const process = handlers.get(IPC_CHANNELS.RUNTIME_PROCESS_QUESTION);
     const q = await process(sender, { sessionId: "s1", text: "Tell me about yourself", source: "voice_transcript", generateAI: false });

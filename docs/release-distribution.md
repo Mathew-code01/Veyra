@@ -1,65 +1,96 @@
-# VEYRA Desktop distribution and releases
+# VEYRA Desktop: GitHub Release and Update Guide
 
-## Current package matrix
+## Current status
 
-| OS | Architecture | Formats | Update path |
+The desktop application is version `0.5.7`. As checked on 2026-12-06, the GitHub repository has no release or version tag. The website therefore shows its coming-soon state and links to the GitHub Releases page; there are no public installer assets to test or advertise yet. Do not tag or publish a release until the required platform signing and release checks are ready.
+
+## Supported build targets
+
+| OS | Architecture | Packages | Update path |
 | --- | --- | --- | --- |
-| Windows | x64 | NSIS installer, portable EXE | NSIS receives in-app updates; portable is manual |
-| macOS | x64, ARM64 | DMG and ZIP per architecture | electron-updater, pending signed public builds |
-| Linux | x64 | AppImage, DEB, RPM | AppImage updater where supported; DEB/RPM use the distribution package workflow |
+| Windows | x64 | NSIS `.exe`, portable `.exe` | NSIS uses `electron-updater`; portable is manual only |
+| macOS | x64, arm64 | DMG and ZIP | ZIP supports `electron-updater` only for signed/notarized builds |
+| Linux | x64 | AppImage, DEB, RPM, `.tar.gz` | AppImage uses `electron-updater`; DEB/RPM/archive updates are manual or via the distro |
 
-Windows ARM64 and Linux ARM64 are intentionally not advertised: the current dependency and packaging matrix has not been verified for those targets. Flatpak and Snap are not currently built. Linux package dependencies vary by distribution; AppImage may require FUSE 2 on older systems.
+Windows ARM64 and Linux ARM64 are not configured. macOS builds are separate x64 and arm64 packages, not universal. Do not advertise a package unless its artifact is present in the published manifest. The Linux RPM is uploaded by both CI and release workflows.
 
-Downloads and installation do not require a VEYRA paid account. Users choose local inference, BYOK or eligible cloud services separately. A local model is not downloaded until the user selects it.
+## GitHub-only release architecture
 
-## Creating a release
+- GitHub Actions verifies code, builds the platform packages, generates checksums and update metadata, and stages a draft GitHub Release.
+- The release workflow checks tag/package version equality, every required file, checksums, manifest URLs, updater metadata, and staged Release assets before publishing.
+- Stable tags are `vX.Y.Z`; beta tags are `vX.Y.Z-beta.N`. Both must exactly match `package.json`. No feature-branch push or pull request publishes a public release.
+- CI artifacts are short-lived verification outputs, not public downloads. Published installers, `latest*.yml` / `beta*.yml`, blockmaps, `release-manifest.json`, checksums, and readiness notes are attached to a GitHub Release.
+- The manifest contains the canonical GitHub asset URL, byte size and SHA-256 for each package. Electron's update metadata includes electron-builder SHA-512 values and the updater's native platform validation.
+- `GITHUB_TOKEN` is sufficient. Workflow permissions are read-only by default; only the publish job receives `contents: write`. No PAT or storage credentials are needed.
+- The generic `VEYRA_UPDATE_FEED_URL` is unset by default. GitHub Releases is the default updater provider. No Cloudflare account, R2 bucket, or Cloudflare environment variable is used or required.
 
-1. Run `npm ci`, `npm run build`, `npm run test:release`, and the relevant platform package build.
-2. Set `package.json` and `package-lock.json` to the intended version. The tag must match the package version (for example, `v0.5.7`).
-3. Push the reviewed version tag to trigger `.github/workflows/release.yml`. Feature branches and pull requests never publish releases.
-4. The workflow checks every required artifact, calculates SHA-256 digests, creates `release-manifest.json`, and publishes those files to GitHub Releases.
-5. Verify the release page assets and manifest before announcing the download. Do not publish an untested version merely because the CI job completed.
+GitHub Releases is not unlimited or a guaranteed CDN. Retain a reasonable number of stable releases because older installers and differential blockmaps may still be referenced. GitHub Actions has runner-minute and artifact-retention limits; unauthenticated GitHub API requests are rate limited. The website caches its release lookup for five minutes and falls back to the Releases page on API/network/manifest errors. Monitor release asset availability and API throttling before scaling; do not assume free hosting has an SLA or unlimited bandwidth.
 
-The manifest is versioned (`schemaVersion: 1`) and lists supported OS, architecture, format, actual release asset URL, file size and SHA-256. Website downloads are rendered only from that manifest. GitHub Releases remains the source of truth and archive.
+## Create and publish a beta release
 
-Stable releases use `vX.Y.Z`; prereleases use a suffix such as `v0.5.8-beta.1`. The updater defaults to stable. Beta selection opts into prerelease releases. To stop a bad release, draft a replacement release or mark the affected release as a prerelease; do not delete old assets used by installed clients. A release cannot be rolled back automatically; publish a higher version with the fix.
+1. Choose an unused version such as `0.5.8-beta.1`; update `package.json` and the lockfile with the package manager.
+2. Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:release`, and `npm run build`.
+3. Confirm Windows, macOS, and Linux artifacts are available from the release workflow and inspect the readiness report. Beta builds may be unsigned previews and must be described as such.
+4. Push a new matching tag, for example `git tag v0.5.8-beta.1` and `git push origin v0.5.8-beta.1`. Never reuse a tag or overwrite an existing Release.
+5. Check the `Release` workflow. It creates a draft, verifies uploaded files, and publishes only after those checks pass. A failed workflow may leave a draft; review and remove or fix it deliberately, never assume it was published.
 
-## Automatic updates and limitations
+Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings; `electron-updater` uses its beta channel while retaining downgrade protection.
 
-The updater checks after launch and every six hours, and can be checked manually in Settings. It does not silently install: the user downloads and chooses **Restart to install**. NSIS is the supported Windows automatic-update installation path; portable Windows packages require a manual download. macOS requires ZIP update metadata alongside the DMG. Linux DEB and RPM users should use their distribution update workflow; AppImage update behavior depends on the publishing metadata and runtime support. Differential updates are best-effort and are not guaranteed to be smaller than a full package.
+## Publish a stable release
 
-GitHub Releases metadata and package files use HTTPS. electron-updater verifies package digests from trusted release metadata; SHA-256 in the website manifest is an additional user-visible integrity value, not a replacement for trusted metadata or code signing. Users should install releases only from VEYRA's official repository.
+Stable releases are blocked unless Windows Authenticode signing and macOS code signing plus notarization pass. Before creating a stable tag:
 
-## macOS signing and notarization
+1. Set a new stable semantic version in `package.json` and its lockfile.
+2. Configure GitHub Actions secrets:
+   - `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` for the Windows signing certificate.
+   - `MACOS_CERTIFICATE_P12` (base64 encoded), `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` for macOS signing/notarization.
+3. Optionally set the repository Actions variable `MINIMUM_SUPPORTED_VERSION` to a valid stable or beta version no newer than the new release. Leave it unset for an optional update. The build validates the version and publishes it as a constrained policy field; it is not free-form remote text.
+4. Test the signed and notarized packages on their target operating systems, then push the matching unused tag (for example `v0.5.8`).
+5. Verify the Release is public, not a draft or prerelease, and that all assets, checksums, `latest*.yml`, manifest, and signing state are present.
 
-Unsigned CI packages are development/preview artifacts and are reported as unsigned in the release manifest. macOS may block first launch. VEYRA does not yet have confirmed Apple Developer credentials, so a successful unsigned build is not a signed public release.
+Do not treat a CI artifact as a release. Do not publish a stable release from an unverified or unsigned build.
 
-To enable signed and notarized releases:
+## Website downloads
 
-1. Register for the Apple Developer Program (paid account; not required for Windows/Linux distribution).
-2. Create a **Developer ID Application** certificate and export it as a password-protected `.p12`.
-3. Create an Apple app-specific password, and record the Apple ID and Team ID.
-4. Add GitHub Actions secrets `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
-5. Trigger a macOS release build and verify `codesign --verify` and `xcrun stapler validate` results in the attached manifest before calling it notarized.
+The homepage CTA, navigation Download button, footer Download link, and other desktop download CTAs route to `/download`. The page requests the latest non-prerelease GitHub Release, validates the attached manifest and actual release asset URLs, and shows available packages, sizes and checksums by platform/architecture. Linux formats remain manual choices; the page does not choose a package manager format for the visitor. A missing/invalid manifest or unavailable package produces a clear fallback rather than a broken asset link. macOS architecture selection remains manual because browsers do not reliably expose Apple Silicon vs Intel.
 
-The workflow can perform this on GitHub-hosted macOS runners; a developer-owned Mac is not required. Direct distribution via Developer ID does not require Mac App Store publication.
+The website's server-side `VEYRA_DESKTOP_REPOSITORY` setting may select the GitHub repository (default `Mathew-code01/Veyra`). No manifest URL, download base URL, CDN, platform API, or cloud-storage secret is required.
 
-## Optional Cloudflare R2 mirror
+## Automatic update behavior and limits
 
-GitHub Releases works without Cloudflare. To configure an optional mirror later:
+- Packaged apps check after startup and every six hours when automatic checks are enabled. Settings offers a manual check and channel/automatic-check controls.
+- Updates download only after user consent. Progress and failures are surfaced. Installation requires a user action or previously approved install-on-quit and never bypasses active-session protection.
+- A minimum version, when configured, is persisted after a successful update check. A required release blocks starting a new interview and directs the user to Settings > Updates; active sessions are not terminated. Offline users see an honest failure, and no new remote policy can be learned while offline.
+- The policy accepts only a version matching the updater metadata's release version and validates that it is no newer than that release. It cannot provide arbitrary commands or scripts. Package installation still depends on platform-native validation; SHA-256 is integrity data, not proof of publisher identity.
+- Windows NSIS is the supported Windows automatic update path. Windows portable updates manually. Do not disable `electron-updater` signature verification; unsigned previews cannot offer the same publisher authenticity as signed releases.
+- macOS unsigned builds may trigger Gatekeeper and are not notarized production distribution. A stable release is blocked until signing and notarization pass.
+- Linux AppImage is the only supported in-app Linux update format. DEB/RPM/archive users update manually or with their distribution tooling.
 
-1. Create a Cloudflare account and enable R2 if the expected traffic/storage justifies it.
-2. Create a private bucket and narrowly scoped credentials limited to that bucket.
-3. Set Actions variable `R2_BUCKET` and `R2_ENDPOINT` (the S3-compatible endpoint).
-4. Set Actions secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
-5. Review Cloudflare's current storage, operation, egress, and custom-domain terms before enabling the mirror.
+## Manual installer and update testing
 
-The mirror uploads the same verified release assets after GitHub publication. It does not replace GitHub Releases, and no R2 URL or credential is embedded in the application. For a future custom download domain, change the Website's configured canonical repository or manifest service; keep the app's updater provider stable to avoid rebuilding existing clients just to change Website links.
+For each package, install on the named operating system, record the application version and architecture, launch it, confirm user data is preserved, and test uninstall behavior. For automatic updates, install an older signed build, publish a newer build on the same channel, verify check/download/progress/signature handling, defer while an interview is active, then approve restart/install and confirm the new version launches. Test offline checks and interrupted downloads. A workflow pass is not an installation or end-to-end update test.
 
-## Cost and setup checklist
+## Troubleshooting
 
-- GitHub Releases and GitHub Actions are the initial free-first route, subject to GitHub's current storage, bandwidth, runner-minute, and repository terms.
-- Cloudflare R2 is optional and may incur costs; it is not configured by this repository.
-- Apple Developer Program membership and signing credentials are required for a trusted, notarized macOS public release.
-- No domain purchase is required for initial GitHub Release downloads.
-- Do not add updater tokens, signing credentials, or cloud storage credentials to the desktop bundle or Website environment shipped to clients.
+- **No download shown:** Check the GitHub Releases page for a published stable release and `release-manifest.json`; drafts and prereleases are not the website's stable default.
+- **Update metadata 404:** Confirm the channel-specific YAML file is attached to the same Release as the package and has the same version/tag.
+- **Signature or notarization failure:** Do not publish stable. Check the Actions signing report and certificate secrets.
+- **Portable Windows or Linux DEB/RPM:** Use the manual release/package-manager update path.
+- **No update available on beta:** Confirm the app is on Beta Channel and the release tag uses `-beta.N`.
+- **API unavailable or rate-limited:** The website falls back to GitHub Releases; check the Actions summary, GitHub status and public asset URLs.
+
+## Future providers
+
+GitHub Releases is the only enabled distribution provider. A future provider can implement the existing generic HTTPS feed boundary, but must be opt-in, disabled by default, independently verified, and must not introduce a requirement for Cloudflare or another paid storage service. Any migration requires a separate design, test plan, and approval.
+
+## Implementation handoff (2026-12-06)
+
+- Desktop source changes are on `feat/desktop-cross-platform-distribution` based on `28e00db`; website source changes are on the same-named branch based on `363e47e`. Task-specific changes are committed separately from unrelated existing work. The Platform repository was not modified; its existing worktree change is unrelated.
+- Local desktop checks: `npm run typecheck`, `npm run build`, `npm run test:release` (6/6), focused updater/packaging/runtime tests (20/20), and `npm run lint` passed; lint reports one existing React Hook dependency warning. `npm run build` produced the client and preload/runtime build outputs, not platform installers.
+- Local website checks: typecheck, lint, production build, and `tests/desktop-release.test.ts` (13/13) passed after the final header change.
+- Production-mode browser verification: `/download` and the home page rendered at 1440px and 390px widths. Home-page/header/footer download CTAs route to `/download`; the download page shows the no-stable-release state, two unavailable package cards, no direct release-asset links, working GitHub Releases fallbacks, and no broken images or horizontal overflow.
+- Workflow and builder YAML parsed successfully; tag-only release triggers, default read-only permissions, publish-only `contents: write`, RPM upload coverage, and absence of R2 configuration were checked. `actionlint` is not installed.
+- GitHub Actions currently has a successful CI run for the pre-change desktop commit `28e00db`; that run does not verify this implementation. The current task commits have not yet been pushed at the time this note is written. No tag or GitHub Release has been created; there are no public release assets.
+- No installer was generated or installed in this verification. A prior isolated Windows packaging attempt stalled before producing an installer. No older installed build performed an update. macOS signing/notarization and Linux packaging remain unverified on their target runners.
+
+After pushing the task-specific commits, verify the new GitHub Actions runs and review the release workflow before any tag or release approval. A human must test installers on each supported operating system and run same-channel update tests from an older installed build. Do not publish a stable release until signed Windows and signed/notarized macOS artifacts have been verified.

@@ -2,10 +2,10 @@ name: Release
 
 on:
   push:
-    tags: ["v*.*.*", "v*.*.*-*"]
+    tags: ["v*.*.*", "v*.*.*-beta.*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -20,9 +20,23 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Validate release tag against application version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const tag = process.env.RELEASE_TAG;
+            const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+            if (!/^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag) || tag.slice(1) !== version) {
+              console.error(`Release tag ${tag} must exactly match package version ${version} (stable or beta.N).`);
+              process.exit(1);
+            }
+          '
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run veyra:secret:check
       - run: npm test
       - run: npm run test:release
 
@@ -36,16 +50,29 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:client
-      - run: npm run build:electron
+      - run: npm run build
       - run: npm run build:icons
-      - run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
+      - name: Package Windows (NSIS + Portable)
+        run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Record Windows signing status
+        shell: pwsh
+        run: |
+          $executables = @(Get-ChildItem dist -Filter *.exe -File)
+          $signed = $executables.Count -gt 0 -and @($executables | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }).Count -eq 0
+          @{ signed = $signed } | ConvertTo-Json -Compress | Set-Content dist/windows-signing.json -Encoding utf8
+          Write-Host "Windows executables signed: $signed"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/*.yml
+            dist/windows-signing.json
           if-no-files-found: error
 
   build-macos:
@@ -58,8 +85,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:client
-      - run: npm run build:electron
+      - run: npm run build
       - run: npm run build:icons
       - name: Package macOS
         shell: bash
@@ -80,23 +106,37 @@ jobs:
       - name: Report signing state
         shell: bash
         run: |
-          signed=false
-          notarized=false
-          while IFS= read -r app; do
-            if [[ -d "$app" ]] && codesign --verify --deep --strict "$app" >/dev/null 2>&1; then signed=true; fi
-          done < <(find dist -type d -name '*.app' -print)
-          if [[ "$signed" == true ]]; then
-            for image in dist/*.dmg; do
-              if [[ -f "$image" ]] && xcrun stapler validate "$image" >/dev/null 2>&1; then notarized=true; fi
-            done
-          fi
+          version=$(node -p "require('./package.json').version")
           for arch in x64 arm64; do
+            native_arch=x86_64
+            if [[ "$arch" == arm64 ]]; then native_arch=arm64; fi
+            signed=false
+            notarized=false
+            while IFS= read -r app; do
+              executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)
+              [[ -n "$executable" ]] || continue
+              binary="$app/Contents/MacOS/$executable"
+              architectures=$(lipo -archs "$binary" 2>/dev/null || true)
+              if [[ " $architectures " == *" $native_arch "* ]] && codesign --verify --deep --strict "$app" >/dev/null 2>&1; then
+                signed=true
+                break
+              fi
+            done < <(find dist -type d -name '*.app' -print)
+            image="dist/Veyra-${version}-${arch}.dmg"
+            if [[ "$signed" == true && -f "$image" ]] && xcrun stapler validate "$image" >/dev/null 2>&1; then
+              notarized=true
+            fi
             printf '{"arch":"%s","signed":%s,"notarized":%s}\n' "$arch" "$signed" "$notarized" > "dist/macos-signing-${arch}.json"
           done
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/*
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/*.yml
+            dist/macos-signing-*.json
           if-no-files-found: error
 
   build-linux:
@@ -110,8 +150,7 @@ jobs:
           cache: npm
       - run: sudo apt-get update && sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common rpm
       - run: npm ci
-      - run: npm run build:client
-      - run: npm run build:electron
+      - run: npm run build
       - run: npm run build:icons
       - run: npx electron-builder --linux --x64 --config electron-builder.yml --publish never
         env:
@@ -123,11 +162,15 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/*.rpm
+            dist/*.tar.gz
+            dist/*.yml
           if-no-files-found: error
 
   publish:
     runs-on: ubuntu-latest
     needs: [build-windows, build-macos, build-linux]
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -137,31 +180,52 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Validate version and artifacts
+      - name: Validate version, artifacts, and updater metadata
+        env:
+          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
           test "$VERSION" = "$PACKAGE_VERSION" || { echo "Tag/package version mismatch"; exit 1; }
           node scripts/create-release-manifest.mjs dist "$VERSION"
           node scripts/verify-release-manifest.mjs dist/release-manifest.json dist
+          cat dist/RELEASE_READINESS.md >> "$GITHUB_STEP_SUMMARY"
       - name: Require notarization for stable releases
         if: ${{ !contains(github.ref_name, '-') }}
-        run: node -e "const m=require('./dist/release-manifest.json'); if(!m.macOS.notarized) { console.error('Stable releases require signed and notarized macOS packages. Use a prerelease tag for unsigned preview builds.'); process.exit(1); }"
+        run: node -e "const m=require('./dist/release-manifest.json'); if(!m.windows.signed || !m.macOS.signed || !m.macOS.notarized) { console.error('Stable releases require signed Windows packages and signed, notarized macOS packages. Use a beta prerelease until signing is configured.'); process.exit(1); }"
       - name: Add release notes
         run: |
           cat > dist/RELEASE_NOTES.md <<EOF
           # VEYRA Desktop ${GITHUB_REF_NAME}
 
-          Cross-platform desktop release. See the attached release manifest for verified platform, architecture, format, size, and SHA-256 values.
+          Cross-platform desktop release. See the attached \`release-manifest.json\`, \`RELEASE_READINESS.md\`, and \`SHA256SUMS.txt\` for verified platform, architecture, format, size, and SHA-256 values.
 
           macOS signing and notarization status is reported in the manifest. If unsigned, macOS may block first launch; only install if you trust the source.
           EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-readiness-report
+          path: |
+            dist/release-manifest.json
+            dist/RELEASE_READINESS.md
+            dist/SHA256SUMS.txt
+      - name: Refuse to overwrite an existing GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "A GitHub Release already exists for $GITHUB_REF_NAME; refusing to mutate or republish it."
+            exit 1
+          fi
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: VEYRA Desktop ${{ github.ref_name }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
           files: |
             dist/*.exe
             dist/*.dmg
@@ -169,23 +233,63 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/*.rpm
+            dist/*.tar.gz
             dist/*.yml
             dist/*.blockmap
             dist/SHA256SUMS.txt
             dist/release-manifest.json
+            dist/RELEASE_READINESS.md
             dist/RELEASE_NOTES.md
-      - name: Publish optional R2 mirror
-        if: ${{ vars.R2_BUCKET != '' && vars.R2_ENDPOINT != '' }}
+      - name: Verify draft assets and publish the release
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" ]]; then
-            echo "R2 is configured but credentials are missing; refusing to upload."
-            exit 1
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > dist/github-release.json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const release = JSON.parse(readFileSync("dist/github-release.json", "utf8"));
+            const manifest = JSON.parse(readFileSync("dist/release-manifest.json", "utf8"));
+            const prerelease = manifest.channel === "beta";
+            if (release.tag_name !== manifest.tag || release.draft !== true || release.prerelease !== prerelease) {
+              throw new Error("The staged GitHub Release has an unexpected tag, draft, or prerelease state.");
+            }
+            const assets = new Map(release.assets.map((asset) => [asset.name, asset.browser_download_url]));
+            const metadataChannel = prerelease ? "beta" : "latest";
+            const required = [
+              ...manifest.assets.map((asset) => asset.name),
+              `${metadataChannel}.yml`,
+              `${metadataChannel}-mac.yml`,
+              `${metadataChannel}-linux.yml`,
+              "SHA256SUMS.txt",
+              "release-manifest.json",
+              "RELEASE_READINESS.md",
+              "RELEASE_NOTES.md",
+            ];
+            for (const name of required) {
+              if (!assets.has(name)) throw new Error(`Draft GitHub Release is missing ${name}.`);
+            }
+            for (const asset of manifest.assets) {
+              if (assets.get(asset.name) !== asset.url) throw new Error(`Release URL mismatch for ${asset.name}.`);
+            }
+          '
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
+            PRE_RELEASE=true
+            MAKE_LATEST=false
+          else
+            PRE_RELEASE=false
+            MAKE_LATEST=true
           fi
-          aws s3 cp dist/ "s3://${R2_BUCKET}/releases/${RELEASE_TAG}/" --recursive --endpoint-url "$R2_ENDPOINT"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease="$PRE_RELEASE" -F make_latest="$MAKE_LATEST" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > dist/github-release-published.json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const release = JSON.parse(readFileSync("dist/github-release-published.json", "utf8"));
+            if (release.draft !== false || !release.published_at) {
+              throw new Error("GitHub did not confirm the release publication.");
+            }
+            const summary = process.env.GITHUB_STEP_SUMMARY;
+            const fs = await import("node:fs");
+            fs.appendFileSync(summary, `\n## GitHub Release published\n\n- Tag: \`${release.tag_name}\`\n- URL: ${release.html_url}\n- Published at: ${release.published_at}\n- Prerelease: ${release.prerelease}\n`);
+          '

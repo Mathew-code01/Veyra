@@ -13,6 +13,7 @@ export interface RegisterInterviewRuntimeIpcOptions {
   readonly runtime: UnifiedInterviewRuntime;
   readonly getActiveProfileId: () => string | undefined;
   readonly ipcMain: IpcMain;
+  readonly getUpdateRequiredMessage?: () => string | undefined;
 }
 
 type State = { sessionId: string; profileId: string; candidateId?: string; mode: InterviewRuntimeMode; status: string; lastQuestionId?: string };
@@ -26,7 +27,7 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 export function registerInterviewRuntimeIpc(options: RegisterInterviewRuntimeIpcOptions): () => void {
-  const { runtime, getActiveProfileId, ipcMain } = options;
+  const { runtime, getActiveProfileId, ipcMain, getUpdateRequiredMessage } = options;
 
   const requireProfile = (event: IpcMainInvokeEvent): string => {
     if (event.sender.isDestroyed()) throw new Error("IPC sender was destroyed before execution.");
@@ -76,7 +77,11 @@ export function registerInterviewRuntimeIpc(options: RegisterInterviewRuntimeIpc
         requireProfile(event);
         const sessionId = typeof asObject(raw).sessionId === "string" ? String(asObject(raw).sessionId).trim() : "";
         if (!sessionId) return { success: false, error: new Error("sessionId is required.") };
-        if (action === "start") await runtime.startSession(sessionId);
+        if (action === "start") {
+          const updateRequired = getUpdateRequiredMessage?.();
+          if (updateRequired) return { success: false, error: new Error(updateRequired) };
+          await runtime.startSession(sessionId);
+        }
         else if (action === "pause") await runtime.pauseSession(sessionId);
         else if (action === "resume") await runtime.resumeSession(sessionId);
         else if (action === "cancel") await runtime.cancelSession(sessionId, typeof asObject(raw).reason === "string" ? String(asObject(raw).reason) : undefined);

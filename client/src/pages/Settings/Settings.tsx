@@ -4,9 +4,12 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { InstallationGuidance } from "@/components/onboarding/InstallationGuidance";
 import { PageContainer } from "@/components/layout/PageContainer";
-import { useNavigate } from "react-router-dom";
-import { Cpu } from "lucide-react";
-import { ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Bot, Cpu, ExternalLink, KeyRound, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+
+import { UpdatesSettings } from "./UpdatesSettings";
+import { PrivacySettings } from "./PrivacySettings";
 
 import type {
   ProviderStatus,
@@ -22,7 +25,7 @@ const PROVIDER_LINKS: Record<string, { keyUrl: string; note: string }> = {
   openrouter: { keyUrl: "https://openrouter.ai/settings/keys", note: "OpenRouter API key" },
 };
 
-export function Settings() {
+function AiProviderSettings() {
   const navigate = useNavigate();
   const [status, setStatus] = useState<ProvidersGetStatusResult>();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -164,38 +167,54 @@ export function Settings() {
   };
 
   return (
-    <PageContainer>
-      <header className="mb-6 border-b border-[#e7e7ec] pb-5">
-        <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#85848f]">Preferences</p>
-        <h1 className="mt-1 text-[27px] font-semibold tracking-[-.035em] text-[#292638]">AI & Provider Settings</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-[#777783]">
-        Keys are stored locally using OS-backed encryption and never returned to the interface. Connection checks call each provider's authenticated health/model endpoint; they do not run an inference request.
+    <div className="space-y-4">
+      <header>
+        <h2 className="text-lg font-semibold tracking-[-0.02em] text-ink">AI &amp; provider settings</h2>
+        <p className="mt-1 max-w-3xl text-sm leading-6 text-ink-soft">
+          Keys are stored locally using OS-backed encryption and never returned to the interface. Connection
+          checks call each provider&apos;s authenticated health/model endpoint; they do not run an inference
+          request.
         </p>
       </header>
 
-      <Card className="border-[#e6e2f0] bg-[#f5f3fa] shadow-none">
+      <Card className="border-brand-line bg-surface-tint shadow-none">
         <CardContent className="flex items-start gap-3 p-4 text-sm sm:p-5">
-          <ShieldCheck className="mt-0.5 shrink-0 text-[#6655bd]" size={18} />
-          <p className="leading-6 text-[#595767]">These credentials are device-local and are not synchronized to VEYRA Platform. Requests to external providers remain blocked until the app's explicit external-processing policy is configured. A successful connection check verifies authentication only; it does not enable model execution.</p>
+          <ShieldCheck className="mt-0.5 shrink-0 text-brand-strong" size={18} />
+          <p className="leading-6 text-ink-soft">
+            These credentials are device-local and are not synchronized to VEYRA Platform. Requests to external providers remain blocked until the app's explicit external-processing policy is configured. A successful connection check verifies authentication only; it does not enable model execution.
+          </p>
         </CardContent>
       </Card>
 
-      <Card className="mt-4 border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
-          <div><h2 className="font-medium">Local model setup</h2><p className="mt-1 text-sm text-[#777783]">Review this device’s detected capabilities, verified model packages and installed models.</p></div>
-          <Button variant="outline" onClick={() => navigate("/ai-setup")}><Cpu size={16}/>Hardware & models</Button>
-        </CardContent>
-      </Card>
-
-      {error && <p role="alert" className="mt-4 rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
-      {message && <p role="status" className="mt-4 rounded-[10px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</p>}
-
-      <Card className="mt-4 border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+      <Card>
         <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
           <div>
-            <h2 className="text-sm font-semibold text-[#302e3b]">Execution mode</h2>
-            <p className="mt-1 max-w-2xl text-sm leading-5 text-[#777783]">
-              Current preference: {status?.executionMode ?? "loading"}.
+            <h3 className="font-medium text-ink">Local model setup</h3>
+            <p className="mt-1 text-sm text-ink-soft">Review this device’s detected capabilities, verified model packages and installed models.</p>
+          </div>
+          <Button variant="outline" onClick={() => navigate("/ai-setup")}>
+            <Cpu size={16} /> Hardware &amp; models
+          </Button>
+        </CardContent>
+      </Card>
+
+      {error && (
+        <p role="alert" className="rounded-[10px] border border-[#f2d3d3] bg-danger-surface px-4 py-3 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="rounded-[10px] border border-[#cfe9dc] bg-success-surface px-4 py-3 text-sm text-success">
+          {message}
+        </p>
+      )}
+
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Execution mode</h3>
+            <p className="mt-1 max-w-2xl text-sm leading-5 text-ink-soft">
+              Current preference: <span className="font-medium text-ink">{status?.executionMode ?? "loading"}</span>.
               Cloud inference remains disabled until user consent, model pricing and durable quota policy are configured.
             </p>
           </div>
@@ -209,29 +228,37 @@ export function Settings() {
         </CardContent>
       </Card>
 
-      <div className="mt-4 grid gap-3">
+      <div className="grid gap-3">
         {status?.providers.map((provider) => (
-          <Card key={provider.providerId} className="border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+          <Card key={provider.providerId}>
             <CardContent className="p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2"><KeyRound size={16} className="text-[#6655bd]" /><h2 className="text-sm font-semibold text-[#302e3b]">{provider.name}</h2></div>
-                  <p className="mt-1 text-sm text-[#777783]">
+                  <div className="flex items-center gap-2">
+                    <KeyRound size={16} className="text-brand-strong" />
+                    <h3 className="text-sm font-semibold text-ink">{provider.name}</h3>
+                  </div>
+                  <p className="mt-1 text-sm text-ink-soft">
                     {provider.configured ? `Credential stored (${provider.maskedKey ?? "****"})` : "No credential stored"}
                   </p>
                 </div>
                 {PROVIDER_LINKS[provider.providerId] && (
-                  <a href={PROVIDER_LINKS[provider.providerId].keyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-[#6252bd] hover:text-[#46379d]">
+                  <a
+                    href={PROVIDER_LINKS[provider.providerId].keyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-brand-strong hover:text-brand"
+                  >
                     Get a key from {PROVIDER_LINKS[provider.providerId].note} <ExternalLink size={12} />
                   </a>
                 )}
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs text-amber-800">
+                <span className="rounded-full border border-[#f0dfb4] bg-warning-surface px-2.5 py-1 text-xs font-medium text-warning">
                   Cloud inference disabled
                 </span>
               </div>
 
               <div className="mt-4 flex flex-wrap items-end gap-2">
-                <label className="min-w-64 flex-1 text-xs font-medium text-[#777783]">
+                <label className="min-w-64 flex-1 text-xs font-medium text-ink-soft">
                   Provider API key
                   <input
                     type="password"
@@ -243,7 +270,7 @@ export function Settings() {
                         [provider.providerId]: event.target.value,
                       }))
                     }
-                    className="mt-1.5 h-10 w-full rounded-[9px] border border-[#dedde5] bg-white px-3 text-sm text-[#302e3b] outline-none placeholder:text-[#a0a0a9] focus:border-[#8475d4] focus:ring-2 focus:ring-[#8475d4]/20"
+                    className="veyra-input mt-1.5 px-3"
                     placeholder="Key is sent only to the main process"
                   />
                 </label>
@@ -278,35 +305,165 @@ export function Settings() {
                 )}
               </div>
 
-              <div className="mt-5">
-                <h3 className="text-sm font-medium">Model catalog</h3>
+              <div className="mt-5 border-t border-line pt-4">
+                <h4 className="text-sm font-medium text-ink">Model catalog</h4>
                 {provider.models.length ? (
                   <div className="mt-2 flex flex-wrap items-end gap-2">
-                    <label className="min-w-64 flex-1 text-xs font-medium text-[#777783]">Preferred model
-                      <select value={selectedModels[provider.providerId] ?? provider.preferredModel ?? ""} onChange={(event) => setSelectedModels((current) => ({ ...current, [provider.providerId]: event.target.value }))} className="mt-1.5 h-10 w-full rounded-[9px] border border-[#dedde5] bg-white px-3 text-sm text-[#302e3b] outline-none focus:border-[#8475d4] focus:ring-2 focus:ring-[#8475d4]/20">
-                        <option value="" disabled>Select a supported model</option>
-                        {provider.models.map((model) => <option key={model.modelId} value={model.modelId}>{model.displayName} — {model.modelId}</option>)}
+                    <label className="min-w-64 flex-1 text-xs font-medium text-ink-soft">
+                      Preferred model
+                      <select
+                        value={selectedModels[provider.providerId] ?? provider.preferredModel ?? ""}
+                        onChange={(event) =>
+                          setSelectedModels((current) => ({
+                            ...current,
+                            [provider.providerId]: event.target.value,
+                          }))
+                        }
+                        className="veyra-input mt-1.5 px-3"
+                      >
+                        <option value="" disabled>
+                          Select a supported model
+                        </option>
+                        {provider.models.map((model) => (
+                          <option key={model.modelId} value={model.modelId}>
+                            {model.displayName} — {model.modelId}
+                          </option>
+                        ))}
                       </select>
                     </label>
-                    <Button size="sm" variant="outline" disabled={Boolean(busyProvider) || !provider.models.length} loading={busyProvider === provider.providerId} onClick={() => void savePreferredModel(provider)}>Save model</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(busyProvider) || !provider.models.length}
+                      loading={busyProvider === provider.providerId}
+                      onClick={() => void savePreferredModel(provider)}
+                    >
+                      Save model
+                    </Button>
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm text-[#777783]">No catalog entries are registered.</p>
+                  <p className="mt-2 text-sm text-ink-soft">No catalog entries are registered.</p>
                 )}
-                <p className="mt-2 text-xs leading-5 text-[#85848f]">
-                  Capabilities: {Object.entries(provider.capabilities).filter(([, supported]) => supported).map(([name]) => name).join(", ") || "none reported"}. The list is the app's supported catalogue; access can vary by provider account.
+                <p className="mt-2 text-xs leading-5 text-ink-faint">
+                  Capabilities:{" "}
+                  {Object.entries(provider.capabilities)
+                    .filter(([, supported]) => supported)
+                    .map(([name]) => name)
+                    .join(", ") || "none reported"}
+                  . The list is the app&apos;s supported catalogue; access can vary by provider account.
                 </p>
               </div>
             </CardContent>
           </Card>
         ))}
         {!status?.providers.length && !error && (
-          <Card><CardContent className="p-5 text-sm text-[#777783]">Loading registered providers…</CardContent></Card>
+          <Card>
+            <CardContent className="p-5 text-sm text-ink-soft">Loading registered providers…</CardContent>
+          </Card>
         )}
       </div>
 
-      <div className="mt-6">
+      <div>
         <InstallationGuidance compact />
+      </div>
+    </div>
+  );
+}
+
+const SECTIONS = [
+  {
+    id: "ai",
+    label: "AI & providers",
+    description: "Models, keys and execution mode",
+    icon: Bot,
+  },
+  {
+    id: "privacy",
+    label: "Privacy & permissions",
+    description: "Capture and device access",
+    icon: ShieldCheck,
+  },
+  {
+    id: "updates",
+    label: "Updates",
+    description: "Release channel and installs",
+    icon: RefreshCw,
+  },
+] as const;
+
+type SettingsSection = (typeof SECTIONS)[number]["id"];
+
+export function Settings() {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("section");
+  const section: SettingsSection = SECTIONS.some((item) => item.id === requested)
+    ? (requested as SettingsSection)
+    : "ai";
+
+  const select = (next: SettingsSection) => {
+    const updated = new URLSearchParams(params);
+    updated.set("section", next);
+    setParams(updated, { replace: true });
+  };
+
+  return (
+    <PageContainer className="space-y-6 py-6 sm:py-7">
+      <PageHeader
+        eyebrow="Preferences"
+        title="Settings"
+        description="Everything that affects how VEYRA runs on this device, in one place."
+      />
+
+      <div className="grid gap-5 lg:grid-cols-[236px_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="lg:sticky lg:top-[76px] lg:self-start">
+          <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+            {SECTIONS.map((item) => {
+              const Icon = item.icon;
+              const active = item.id === section;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => select(item.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex min-w-[190px] items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors lg:min-w-0 ${
+                    active
+                      ? "border-brand-line bg-brand-soft text-brand-strong"
+                      : "border-line bg-surface text-ink-soft hover:border-line-strong hover:text-ink"
+                  }`}
+                >
+                  <span
+                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
+                      active ? "bg-surface text-brand-strong" : "bg-surface-soft text-ink-soft"
+                    }`}
+                  >
+                    <Icon size={16} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-semibold">{item.label}</span>
+                    <span className="mt-0.5 block truncate text-[11px] text-ink-faint">{item.description}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 hidden rounded-xl border border-line bg-surface-soft p-3 lg:block">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+              <Sparkles size={12} className="text-brand-strong" /> Desktop app
+            </p>
+            <p className="mt-1 text-[11px] leading-5 text-ink-faint">
+              Local-first by default. Nothing leaves this device until you configure a provider or enable a
+              cloud path.
+            </p>
+          </div>
+        </nav>
+
+        <section aria-label="Settings content" className="min-w-0">
+          {section === "ai" && <AiProviderSettings />}
+          {section === "privacy" && <PrivacySettings />}
+          {section === "updates" && <UpdatesSettings />}
+        </section>
       </div>
     </PageContainer>
   );

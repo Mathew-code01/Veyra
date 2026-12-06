@@ -19,6 +19,7 @@ client/node_modules
 dist/
 dist-electron/
 dist-server/
+dist-types/
 
 # TypeScript build cache
 *.tsbuildinfo

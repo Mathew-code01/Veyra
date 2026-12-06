@@ -148,7 +148,7 @@ import {
   type UpdaterProgressPayload,
   type UpdaterStateChangePayload,
 } from "../../shared/contracts/updater.contract";
-import type { UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
+import type { UpdaterCheckResult, UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
 import type { VeyraDesktopAPI, WindowOperationResult } from "./types";
 
 /**
@@ -1035,9 +1035,9 @@ export const api: VeyraDesktopAPI = Object.freeze({
       ipcRenderer.invoke(IPC_CHANNELS.OVERLAY_UPDATE, { width, height }) as Promise<{ readonly success: boolean; readonly error?: Error }>,
   }),
   updater: Object.freeze({
-    checkForUpdates: async (force?: boolean): Promise<{ readonly success: boolean; readonly data?: { readonly hasUpdate: boolean; readonly latestVersion: string; readonly currentVersion: string; readonly releaseNotes?: string; readonly releaseDate?: string; readonly downloadUrl?: string; readonly sizeBytes?: number; readonly sha256?: string }; readonly error?: string }> => {
+    checkForUpdates: async (force?: boolean): Promise<UpdaterCheckResult> => {
       const request: UpdaterCheckRequest = force ? { force: true } : {};
-      return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES, request) as Promise<{ readonly success: boolean; readonly data?: { readonly hasUpdate: boolean; readonly latestVersion: string; readonly currentVersion: string; readonly releaseNotes?: string; readonly releaseDate?: string; readonly downloadUrl?: string; readonly sizeBytes?: number; readonly sha256?: string }; readonly error?: string }>;
+      return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES, request) as Promise<UpdaterCheckResult>;
     },
     downloadUpdate: async (version?: string): Promise<{ readonly success: boolean; readonly error?: string }> => {
       const request: UpdaterDownloadRequest = version ? { version } : {};

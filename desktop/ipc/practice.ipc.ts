@@ -23,6 +23,7 @@ export interface RegisterPracticeIpcOptions {
   readonly practiceEngine: PracticeSessionEngine;
   readonly getActiveProfileId: () => string | undefined;
   readonly ipcMain: IpcMain;
+  readonly getUpdateRequiredMessage?: () => string | undefined;
 }
 
 export type PracticeSessionResult = Result<PracticeSessionState>;
@@ -39,7 +40,7 @@ function assertRequestObject(value: unknown): Record<string, unknown> {
 }
 
 export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => void {
-  const { practiceEngine, getActiveProfileId, ipcMain } = options;
+  const { practiceEngine, getActiveProfileId, ipcMain, getUpdateRequiredMessage } = options;
 
   const requireActiveProfile = (event: IpcMainInvokeEvent): string => {
     if (event.sender.isDestroyed()) {
@@ -64,6 +65,8 @@ export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => 
   ): Promise<PracticeSessionResult> => {
     try {
       const profileId = requireActiveProfile(event);
+      const updateRequired = getUpdateRequiredMessage?.();
+      if (updateRequired) return { success: false, error: new Error(updateRequired) };
       const input = assertRequestObject(rawInput);
       const targetRole = typeof input.targetRole === "string" ? input.targetRole.trim() : "";
       if (!targetRole || targetRole.length > 160) {

@@ -117,6 +117,7 @@ import type {
 } from "../../shared/contracts/interview.contract";
 
 import type {
+  UpdaterCheckResult,
   UpdaterStatus,
   UpdateChannel,
 } from "../../shared/types/updater";
@@ -706,7 +707,7 @@ export interface VeyraPlatformApi {
  * Updater API exposed to the renderer.
  */
 export interface VeyraUpdaterApi {
-  checkForUpdates(force?: boolean): Promise<{ readonly success: boolean; readonly data?: { readonly hasUpdate: boolean; readonly latestVersion: string; readonly currentVersion: string; readonly releaseNotes?: string; readonly releaseDate?: string; readonly downloadUrl?: string; readonly sizeBytes?: number; readonly sha256?: string }; readonly error?: string }>;
+  checkForUpdates(force?: boolean): Promise<UpdaterCheckResult>;
   downloadUpdate(version?: string): Promise<{ readonly success: boolean; readonly error?: string }>;
   installUpdate(restartNow?: boolean): Promise<{ readonly success: boolean; readonly error?: string }>;
   getStatus(): Promise<UpdaterStatus>;

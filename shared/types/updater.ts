@@ -20,6 +20,13 @@ export interface UpdaterCheckResult {
     readonly downloadUrl?: string;
     readonly sizeBytes?: number;
     readonly sha256?: string;
+    /**
+     * Minimum version that is still allowed to start new sessions. `undefined`
+     * means the release did not declare a minimum and the update is optional.
+     */
+    readonly minimumSupportedVersion?: string;
+    /** True only when the running build is below the published minimum. */
+    readonly updateRequired?: boolean;
   };
   readonly error?: string;
 }
@@ -57,6 +64,10 @@ export interface UpdaterStatus {
   readonly lastChecked?: string;
   readonly error?: string;
   readonly progress?: UpdaterProgressEvent;
+  /** Published minimum supported version, when the release declares one. */
+  readonly minimumSupportedVersion?: string;
+  /** True when this installation must update before starting new sessions. */
+  readonly updateRequired?: boolean;
 }
 
 /**
