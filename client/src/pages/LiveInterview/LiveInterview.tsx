@@ -484,7 +484,7 @@ export function LiveInterview() {
                         : `${entries.length} question${entries.length === 1 ? "" : "s"} in this session`}
                     </p>
                   </div>
-                  {entries.length > 0 && <Badge variant="brand">Typed context</Badge>}
+                  {entries.length > 0 && <Badge variant="default" className="border-brand-line bg-brand-soft text-brand-strong">Typed context</Badge>}
                 </CardHeader>
 
                 <CardContent className="min-h-0 flex-1 p-0">
@@ -768,7 +768,7 @@ export function LiveInterview() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold text-ink">Private overlay</h2>
-                  <Badge variant="brand">OS and app dependent</Badge>
+                  <Badge variant="default" className="border-brand-line bg-brand-soft text-brand-strong">OS and app dependent</Badge>
                 </div>
                 <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-soft">
                   Keep the workspace separate from the screen you share where your operating system and
