@@ -341,3 +341,34 @@ preserved.
   restart the app to load the rebuilt preload, then choose the intended local
   workspace and provide candidate details before continuing live-session
   verification.
+
+## Desktop premium experience pass (2026-12-07)
+
+Branch: `feat/desktop-premium-experience`, stacked on
+`feat/desktop-cross-platform-distribution`.
+
+- Replaced renderer brand assets with the official mark from
+  `veyra-website/public/brand/veyra-mark.svg`.
+- Added `client/src/styles/experience.css` for token aliases, typography,
+  inputs and reduced-motion-safe motion helpers without editing the other
+  agent's in-progress `globals.css`.
+- Rebuilt the app shell, grouped/collapsible navigation, header, Dashboard,
+  Live copilot, Settings hub (AI / Privacy / Updates), onboarding shell and
+  mode selector, and the overlay header/status treatment.
+- Live copilot now has explicit idle/active/paused/completed states, real
+  audio start/stop via the audio IPC contract, a local analysed-question
+  transcript, selectable guidance, evidence provenance and honest
+  unavailable states for screen context and cloud execution.
+- Fixed a startup crash caused by duplicate `app:get-*` IPC registrations:
+  `desktop/main/index.ts` now relies on `desktop/ipc/app.ipc.ts` for those
+  handlers.
+- Fixed the Vite entry metadata in repository-root `index.html` (the earlier
+  edit only touched the unused `client/index.html`).
+- Verification: `npm run typecheck` PASS, `npm run lint` PASS (0 errors),
+  `npm test` PASS (62 files / 351 tests), `npm run build` PASS. Production
+  renderer screenshots have no console errors. Electron was launched against
+  the production renderer over CDP; the real bridge reports 0.5.7 / win32 and
+  the Dashboard renders with real IPC state.
+- Not merged into `main`: the base branch contains another agent's updater /
+  distribution work and uncommitted shared UI/packaging changes that were not
+  authored or verified here.
