@@ -62,7 +62,7 @@ for (const asset of release.assets) {
 const requiredFiles = [
   ...manifest.assets.map((asset) => asset.name),
   ...manifest.assets
-    .filter((asset) => asset.format === "nsis" || asset.format === "zip")
+    .filter((asset) => asset.format === "nsis" || (asset.platform === "macos" && asset.format === "zip"))
     .map((asset) => `${asset.name}.blockmap`),
   `${manifest.channel === "stable" ? "latest" : "beta"}.yml`,
   `${manifest.channel === "stable" ? "latest" : "beta"}-mac.yml`,

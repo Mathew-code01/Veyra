@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 const names = [
   "Veyra-Setup-0.5.7.exe",
   "Veyra-Portable-0.5.7.exe",
+  "Veyra-Windows-Portable-0.5.7-x64.zip",
   "Veyra-0.5.7-x64.dmg",
   "Veyra-0.5.7-x64.zip",
   "Veyra-0.5.7-arm64.dmg",
@@ -26,7 +27,9 @@ async function fixture({ version = "0.5.7", includeRpm = true, includeTarGz = tr
     const versionedName = name.replaceAll("0.5.7", version);
     await writeFile(join(directory, versionedName), `fixture:${versionedName}`);
   }
-  for (const name of names.filter((item) => item.includes("Setup") || item.endsWith(".zip"))) {
+  for (const name of names.filter((item) =>
+    item.includes("Setup") || (item.endsWith(".zip") && !item.includes("Windows-Portable")),
+  )) {
     const versionedName = name.replaceAll("0.5.7", version);
     await writeFile(join(directory, `${versionedName}.blockmap`), "blockmap");
   }
@@ -51,16 +54,20 @@ test("release manifest includes real sizes, checksums, package metadata, readine
     const result = spawnSync(process.execPath, ["scripts/create-release-manifest.mjs", directory, "0.5.7"], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     const manifest = JSON.parse(await readFile(join(directory, "release-manifest.json"), "utf8"));
-    assert.equal(manifest.assets.length, 10);
+    assert.equal(manifest.assets.length, 11);
     assert.equal(manifest.channel, "stable");
     assert.equal(manifest.publicationStatus, "draft");
     assert.equal(manifest.publishedAt, null);
     assert.equal(manifest.windows.signed, false);
+    assert.ok(manifest.assets.some((asset) =>
+      asset.platform === "windows" && asset.arch === "x64" &&
+      asset.format === "portable-zip" && asset.name === "Veyra-Windows-Portable-0.5.7-x64.zip",
+    ));
     assert.ok(manifest.assets.every((asset) => asset.sizeBytes > 0 && /^[a-f\d]{64}$/.test(asset.sha256) && asset.url.startsWith("https://github.com/")));
     assert.equal(manifest.macOS.signed, false);
     assert.equal(manifest.macOS.notarized, false);
     const readiness = await readFile(join(directory, "RELEASE_READINESS.md"), "utf8");
-    assert.match(readiness, /Verified artifacts: 10/);
+    assert.match(readiness, /Verified artifacts: 11/);
     assert.match(readiness, /Publication status: draft/);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -203,7 +210,7 @@ test("staged-release verification checks uploaded URLs, sizes, state and require
     const requiredNames = [
       ...manifest.assets.map((asset) => asset.name),
       ...manifest.assets
-        .filter((asset) => asset.format === "nsis" || asset.format === "zip")
+        .filter((asset) => asset.format === "nsis" || (asset.platform === "macos" && asset.format === "zip"))
         .map((asset) => `${asset.name}.blockmap`),
       `${metadataChannel}.yml`,
       `${metadataChannel}-mac.yml`,

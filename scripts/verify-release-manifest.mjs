@@ -80,7 +80,7 @@ for (const asset of manifest.assets) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   if (hash.digest("hex") !== asset.sha256) throw new Error(`Release SHA-256 mismatch: ${asset.name}`);
-  if (asset.format === "nsis" || asset.format === "zip") {
+  if (asset.format === "nsis" || (asset.platform === "macos" && asset.format === "zip")) {
     const blockmap = await stat(join(directory, `${asset.name}.blockmap`));
     if (!blockmap.isFile() || blockmap.size === 0) {
       throw new Error(`Invalid differential update blockmap: ${asset.name}.blockmap`);

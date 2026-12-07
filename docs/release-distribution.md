@@ -2,7 +2,7 @@
 
 ## Current status
 
-The desktop application is version `0.5.7`. As checked on 2026-12-07, the GitHub repository has no release or version tag. CI run #203 built temporary Windows, macOS, and Linux workflow artifacts for commit `bdb1e082a16f1e139f99f9c59d2eb35e7b7033a8`; these are not public Release assets. The website stays in its pre-launch state until a published stable release passes its manifest checks. No installer is publicly downloadable or has been installed in this verification.
+The last stable code version was `0.5.7`; the first Early Access version is prepared as `0.5.8-beta.1`. As checked on 2026-12-07, the GitHub repository has no release or version tag. CI run #203 built temporary Windows, macOS, and Linux workflow artifacts for commit `bdb1e082a16f1e139f99f9c59d2eb35e7b7033a8`; these are not public Release assets. No installer is publicly downloadable or has been installed in this verification. Once the Early Access prerelease is published, the website will offer it as a clearly labelled preview without replacing the stable channel.
 
 ## Supported build targets
 
@@ -16,9 +16,9 @@ Windows ARM64 and Linux ARM64 are not configured. macOS builds are separate x64 
 
 ## GitHub-only release architecture
 
-- A version tag runs the verification and build jobs, generates checksums and updater metadata, and stages a draft GitHub Release. It does not publish the Release.
+- A version tag must point to a commit already on `main` and exactly match `package.json`. The workflow runs verification and builds, generates checksums and updater metadata, and creates a draft GitHub Release.
 - The staging workflow checks tag/package version equality, every required file, checksums, manifest URLs, updater metadata, and uploaded draft assets.
-- Only `Publish approved release`, manually dispatched from the repository's default branch for an existing draft tag, can publish. It rechecks the release, requires signed Windows and signed/notarized x64 and arm64 macOS packages for stable releases, updates the manifest, and verifies the published assets. It can resume a draft whose manifest update completed before a failure, and it re-verifies an already-published release on retry. Configure the `release-approval` GitHub Environment with required reviewers before enabling stable publication.
+- After all assets and updater metadata are verified while the release is a draft, a `-beta.N` Early Access release is automatically published as a prerelease. Stable releases remain drafts; only `Publish approved release`, manually dispatched from the repository's default branch for an existing draft tag, can publish them. Stable publication rechecks the release and requires signed Windows and signed/notarized x64 and arm64 macOS packages. Configure the `release-approval` GitHub Environment with required reviewers before enabling stable publication.
 - The CI Security Scan must pass `npm audit --audit-level=high`; audit failures are not suppressed. Run #203 reported 44 findings (26 moderate, 15 high, 3 critical), including high-severity Electron and React Router advisories and critical `shell-quote` findings. `sharp` had no fix available in that run. Do not publish until the current dependency audit is clean or each remaining finding has a reviewed, evidence-based disposition.
 - Stable tags are `vX.Y.Z`; beta tags are `vX.Y.Z-beta.N`. Both must exactly match `package.json`. No feature-branch push or pull request publishes a public release.
 - CI artifacts are short-lived verification outputs, not public downloads. Published installers, `latest*.yml` / `beta*.yml`, blockmaps, `release-manifest.json`, checksums, and readiness notes are attached to a GitHub Release.
@@ -28,13 +28,13 @@ Windows ARM64 and Linux ARM64 are not configured. macOS builds are separate x64 
 
 GitHub Releases is not unlimited or a guaranteed CDN. Retain a reasonable number of stable releases because older installers and differential blockmaps may still be referenced. GitHub Actions has runner-minute and artifact-retention limits; unauthenticated GitHub API requests are rate limited. The website caches its release lookup for five minutes and presents a branded no-release or temporary-service-error state for API/network/manifest failures. Monitor release asset availability and API throttling before scaling; do not assume free hosting has an SLA or unlimited bandwidth.
 
-## Create and publish a beta release
+## Create and publish an Early Access prerelease
 
-1. Choose an unused version such as `0.5.8-beta.1`; update `package.json` and the lockfile with the package manager.
+1. Choose an unused version such as `0.5.8-beta.1`; update `package.json` and the lockfile with the package manager, and integrate the commit into `main`.
 2. Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:release`, and `npm run build`.
-3. Confirm Windows, macOS, and Linux artifacts are available from the release workflow and inspect the readiness report. Beta builds may be unsigned previews and must be described as such.
-4. Push a new matching tag, for example `git tag v0.5.8-beta.1` and `git push origin v0.5.8-beta.1`. Never reuse a tag or overwrite an existing Release.
-5. Check the `Release` workflow. It creates and verifies a draft, but does not publish it. After reviewing the assets and explicitly approving publication, manually run `Publish approved release` from the default branch with that existing tag. A failed workflow may leave a draft; review and repair it deliberately, never assume it was published.
+3. Ensure the Security Scan passes and confirm the release workflow's supported Windows, macOS, and Linux artifacts in the readiness report. Beta builds may be unsigned previews and must be described as such.
+4. Push a new matching tag, for example `git tag v0.5.8-beta.1` and `git push origin v0.5.8-beta.1`. Never reuse a tag or overwrite an existing Release. A tag pointing outside `main` is rejected.
+5. The workflow creates a draft, verifies every asset and updater file against the manifest, then publishes the verified Early Access prerelease automatically. A failed workflow may leave a draft; review and repair it deliberately, never assume it was published.
 
 Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings; `electron-updater` uses its beta channel while retaining downgrade protection.
 
@@ -75,7 +75,7 @@ For each package, install on the named operating system, record the application 
 
 ## Troubleshooting
 
-- **No download shown:** Check the GitHub Releases page for a published stable release and `release-manifest.json`; drafts and prereleases are not the website's stable default.
+- **No stable download shown:** Check the GitHub Releases page for a published stable release and `release-manifest.json`; drafts and prereleases are not the website's stable default. The Download page offers a separately labelled Early Access preview when a valid prerelease exists.
 - **Update metadata 404:** Confirm the channel-specific YAML file is attached to the same Release as the package and has the same version/tag.
 - **Signature or notarization failure:** Do not publish stable. Check the Actions signing report and certificate secrets.
 - **Portable Windows or Linux DEB/RPM:** Use the manual release/package-manager update path.
@@ -104,5 +104,5 @@ Review the completed CI run and release workflow before any tag or release appro
 - Run #203's Security Scan looked green only because the audit step used `continue-on-error`. Its `npm audit` output reported 44 vulnerabilities: 26 moderate, 15 high, and 3 critical. The log includes high Electron and React Router findings, critical `shell-quote`, and high `sharp` dependency advisories for which that run reported no fix. The annotation was a genuine dependency audit failure, not a false positive; no finding has been declared resolved here.
 - Run #203's signing logs explicitly reported Windows executables unsigned and macOS builds without the `CSC_LINK` secret; Intel and Apple silicon reports were both `signed=false`, `notarized=false`. Linux assets were integrity-hashed, but no publisher-signing claim was verified.
 - CI and the release verification job now fail on high or critical npm audit findings. The release tag workflow stages a draft only; public publication requires the separate manually dispatched workflow and founder approval. Stable publication additionally requires signed Windows and signed/notarized Intel and Apple silicon Mac packages.
-- The `0.5.7` package version remains the confirmed release preflight version. No `v0.5.7` tag, draft, public Release, or public installer was created. Do not dispatch publication until the audit is resolved, signing credentials and target-platform signing are verified, and the founder approves.
+- The planned first Early Access package version is `0.5.8-beta.1`; no matching tag, draft, public Release, or public installer has been created yet. The release workflow publishes a beta only after its high/critical dependency audit passes and all assets are verified. Signing is accurately reported but is not a beta prerequisite. Stable publication remains separate and approval-gated.
 - Branded website redirects now select only validated published assets and do not expose the GitHub Release interface as an error fallback. Website API outages and missing releases leave customers on VEYRA with retry or pre-launch messaging.

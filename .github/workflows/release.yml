@@ -16,6 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require release commit to be on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "Release tags must point to a commit already integrated into main."
+            exit 1
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -66,11 +74,28 @@ jobs:
           $signed = $executables.Count -gt 0 -and @($executables | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }).Count -eq 0
           @{ signed = $signed } | ConvertTo-Json -Compress | Set-Content dist/windows-signing.json -Encoding utf8
           Write-Host "Windows executables signed: $signed"
+      - name: Create portable Windows ZIP
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $source = Join-Path (Get-Location) 'dist\win-unpacked'
+          $target = Join-Path (Get-Location) "dist\Veyra-Windows-Portable-$version-x64.zip"
+          if (-not (Test-Path $source -PathType Container)) {
+            throw "electron-builder did not produce dist\win-unpacked."
+          }
+          if (-not (Get-ChildItem $source -Filter 'Veyra.exe' -File)) {
+            throw "The portable application folder does not contain Veyra.exe."
+          }
+          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $target -CompressionLevel Optimal
+          if ((Get-Item $target).Length -le 0) {
+            throw "The portable Windows ZIP is empty."
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
             dist/*.exe
+            dist/*.zip
             dist/*.blockmap
             dist/*.yml
             dist/windows-signing.json
@@ -168,7 +193,7 @@ jobs:
           if-no-files-found: error
 
   stage-draft:
-    name: Stage draft release (not public)
+    name: Verify release assets and publish Early Access
     runs-on: ubuntu-latest
     needs: [build-windows, build-macos, build-linux]
     permissions:
@@ -197,13 +222,23 @@ jobs:
         run: node -e "const m=require('./dist/release-manifest.json'); if(!m.windows.signed || !m.macOS.signed || !m.macOS.notarized) { console.error('Stable releases require signed Windows packages and signed, notarized macOS packages. Use a beta prerelease until signing is configured.'); process.exit(1); }"
       - name: Add release notes
         run: |
-          cat > dist/RELEASE_NOTES.md <<EOF
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
+            cat > dist/RELEASE_NOTES.md <<EOF
+          # VEYRA Early Access ${GITHUB_REF_NAME}
+
+          This is an Early Access preview, not a stable release. Some packages may be unsigned: check the attached signing status before installing. Windows may show a security warning, and macOS may block first launch if unsigned or not notarized. Do not bypass an operating-system warning if you are unsure about the file.
+
+          See the attached \`release-manifest.json\`, \`RELEASE_READINESS.md\`, and \`SHA256SUMS.txt\` for verified platform, architecture, package, size, and SHA-256 details.
+          EOF
+          else
+            cat > dist/RELEASE_NOTES.md <<EOF
           # VEYRA Desktop ${GITHUB_REF_NAME}
 
-          Cross-platform desktop release. See the attached \`release-manifest.json\`, \`RELEASE_READINESS.md\`, and \`SHA256SUMS.txt\` for verified platform, architecture, format, size, and SHA-256 values.
+          Stable release candidate staged for approval. See the attached \`release-manifest.json\`, \`RELEASE_READINESS.md\`, and \`SHA256SUMS.txt\` for verified platform, architecture, package, size, and SHA-256 details.
 
           macOS signing and notarization status is reported in the manifest. If unsigned, macOS may block first launch; only install if you trust the source.
           EOF
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-readiness-report
@@ -222,7 +257,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: VEYRA Desktop ${{ github.ref_name }}
+          name: ${{ contains(github.ref_name, '-beta.') && 'VEYRA Early Access' || 'VEYRA Desktop' }} ${{ github.ref_name }}
           generate_release_notes: true
           draft: true
           prerelease: ${{ contains(github.ref_name, '-beta.') }}
@@ -254,5 +289,58 @@ jobs:
             echo "- Tag: \`$GITHUB_REF_NAME\`"
             echo "- Release URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .html_url)"
             echo "- All packages, checksums, and updater metadata were verified against the draft assets."
-            echo "- This workflow did not publish the release. Use the separate manual approval workflow only after founder approval."
+            echo "- The verified Early Access prerelease will be published automatically; stable releases remain drafts for separate approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Mark Early Access manifest as published
+        if: ${{ contains(github.ref_name, '-beta.') }}
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          PUBLISHED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          node scripts/mark-release-published.mjs dist/release-manifest.json "$PUBLISHED_AT"
+      - name: Upload and verify published Early Access manifest
+        if: ${{ contains(github.ref_name, '-beta.') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" dist/release-manifest.json --clobber
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release.json
+          node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$RELEASE_TAG" draft published
+      - name: Publish verified Early Access prerelease
+        if: ${{ contains(github.ref_name, '-beta.') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease=true -F make_latest=false >/dev/null
+      - name: Verify published Early Access prerelease
+        if: ${{ contains(github.ref_name, '-beta.') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release-published.json
+          node scripts/verify-staged-release.mjs dist/github-release-published.json dist/release-manifest.json "$RELEASE_TAG" published published
+          {
+            echo "## VEYRA Early Access published"
+            echo
+            echo "- Tag: \`$RELEASE_TAG\`"
+            echo "- URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .html_url)"
+            echo "- All packages, checksums, updater metadata, and uploaded asset digests were verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize stable draft
+        if: ${{ !contains(github.ref_name, '-beta.') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## Stable release staged as draft"
+            echo
+            echo "- Tag: \`$RELEASE_TAG\`"
+            echo "- Draft URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .html_url)"
+            echo "- No public stable release was created; approval and signing requirements remain in effect."
           } >> "$GITHUB_STEP_SUMMARY"

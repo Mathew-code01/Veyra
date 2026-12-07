@@ -56,9 +56,12 @@ async function sha256(path) {
 function classify(name) {
   const lower = name.toLowerCase();
   const isLinuxArchive = lower.endsWith(".tar.gz");
+  const isWindowsPortableZip = lower.includes("windows-portable") && lower.endsWith(".zip");
   const platform = lower.endsWith(".exe")
     ? "windows"
-    : lower.endsWith(".dmg") || lower.endsWith(".zip")
+    : isWindowsPortableZip
+      ? "windows"
+      : lower.endsWith(".dmg") || lower.endsWith(".zip")
       ? "macos"
       : lower.endsWith(".appimage") || lower.endsWith(".deb") || lower.endsWith(".rpm") || isLinuxArchive
         ? "linux"
@@ -74,6 +77,8 @@ function classify(name) {
       : "nsis"
     : lower.endsWith(".dmg")
       ? "dmg"
+      : isWindowsPortableZip
+        ? "portable-zip"
       : lower.endsWith(".zip")
         ? "zip"
         : lower.endsWith(".appimage")
@@ -105,6 +110,7 @@ for (const name of files.sort()) {
 const required = [
   ["windows", "x64", "nsis"],
   ["windows", "x64", "portable"],
+  ["windows", "x64", "portable-zip"],
   ["macos", "x64", "dmg"],
   ["macos", "x64", "zip"],
   ["macos", "arm64", "dmg"],
@@ -162,7 +168,7 @@ for (const [metadataFile, metadataAssets] of updaterMetadata) {
 }
 
 const blockmaps = [];
-for (const asset of assets.filter((item) => item.format === "nsis" || item.format === "zip")) {
+for (const asset of assets.filter((item) => item.format === "nsis" || (item.platform === "macos" && item.format === "zip"))) {
   const blockmapName = `${asset.name}.blockmap`;
   const blockmapPath = join(directory, blockmapName);
   if (!existsSync(blockmapPath)) throw new Error(`Required differential update blockmap missing: ${blockmapName}`);
@@ -215,7 +221,7 @@ const readinessLines = [
   `- Product: VEYRA`,
   `- Version: \`${version}\``,
   `- Channel: \`${manifest.channel}\``,
-  `- Publication status: draft (manual approval required)`,
+  `- Publication status: ${channel === "beta" ? "draft; Early Access prerelease publication follows uploaded-asset verification" : "draft; stable release approval required"}`,
   `- Verified artifacts: ${assets.length}`,
   `- Differential blockmaps detected: ${blockmaps.length}`,
   `- macOS signed: ${manifest.macOS.signed}`,
