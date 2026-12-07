@@ -1,3 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 46" fill="none">
-  <path fill="#6B4FE0" d="M25.946 44.938c-.664.845-2.021.375-2.021-.698V33.937a2.26 2.26 0 0 0-2.262-2.262H10.287c-.92 0-1.456-1.04-.92-1.788l7.48-10.471c1.07-1.497 0-3.578-1.842-3.578H1.237c-.92 0-1.456-1.04-.92-1.788L10.013.474c.214-.297.556-.474.92-.474h28.894c.92 0 1.456 1.04.92 1.788l-7.48 10.471c-1.07 1.498 0 3.579 1.842 3.579h11.377c.943 0 1.473 1.088.89 1.83L25.947 44.94z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="veyra-left-wing" x1="6" y1="6" x2="26" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6B5CE7" />
+      <stop offset="52%" stop-color="#4338CA" />
+      <stop offset="100%" stop-color="#1A146B" />
+    </linearGradient>
+    <linearGradient id="veyra-left-facet" x1="8" y1="10" x2="24" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7B6DF0" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#2A208E" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="veyra-right-wing" x1="25" y1="18" x2="44" y2="7" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4B42D1" />
+      <stop offset="100%" stop-color="#6E61EE" />
+    </linearGradient>
+  </defs>
+  <!-- Left/main V wing with rounded apex and diagonal split -->
+  <path
+    d="M 5.4 8.2 C 4.5 6.6 6.2 5.1 7.8 6.0 L 32.0 24.4 C 33.1 25.2 33.4 26.8 32.7 28.0 L 25.0 41.8 C 24.1 43.4 21.8 43.4 20.9 41.8 L 5.4 8.2 Z"
+    fill="url(#veyra-left-wing)"
+  />
+  <!-- Subtle upper-left facet highlight matching the ribbon fold -->
+  <path
+    d="M 6.0 7.2 L 26.2 22.8 L 19.8 33.4 L 6.0 7.2 Z"
+    fill="url(#veyra-left-facet)"
+  />
+  <!-- Right upper wing separated by crisp diagonal negative space -->
+  <path
+    d="M 27.2 15.8 C 26.3 15.0 26.6 13.5 27.7 13.0 L 40.6 6.2 C 42.3 5.3 44.0 7.0 43.1 8.7 L 36.7 21.2 C 36.1 22.4 34.5 22.6 33.6 21.7 L 27.2 15.8 Z"
+    fill="url(#veyra-right-wing)"
+  />
 </svg>
