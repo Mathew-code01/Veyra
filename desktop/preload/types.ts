@@ -15,6 +15,8 @@
 import type {
   HardwareModelPlanResponse,
   HardwareSnapshotResponse,
+  HardwareAssessmentResponse,
+  ModelInstallProgress,
 } from "../../shared/types/hardware";
 
 import type {
@@ -28,9 +30,12 @@ import type { InterviewGuidanceRequest } from "../ipc/interview.ipc";
 
 import type {
   DocumentImportRequest,
+  DocumentImportResult,
   DocumentReadRequest,
   DocumentDeleteRequest,
   DocumentPickRequest,
+  DocumentPickerIpcResult,
+  DocumentListItem,
 } from "../ipc/document.ipc";
 
 import type {
@@ -42,14 +47,89 @@ import type {
 } from "../ipc/memory.ipc";
 
 import type {
+  CandidateProfileRequest,
+  CandidateProfileSaveRequest,
+  CandidateRecordRequest,
+  CandidateRecordSaveRequest,
+} from "../ipc/candidate.ipc";
+
+import type {
+  CandidateExperience,
+  CandidateProfile,
+  CandidateProject,
+  CandidateSkill,
+  CandidateStory,
+} from "../../core/candidate/contracts/CandidateTypes";
+
+import type {
+  WorkspaceProfileCreateRequest,
+  WorkspaceProfileSelectionRequest,
+  WorkspaceProfileSummary,
+} from "../ipc/workspace-profile.ipc";
+
+import type {
+  ProvidersGetStatusResult,
+  ProvidersSaveCredentialRequest,
+  ProvidersSaveCredentialResult,
+  ProvidersDeleteCredentialResult,
+  ProvidersVerifyCredentialRequest,
+  ProvidersVerifyCredentialResult,
+  ProvidersListModelsRequest,
+  ProvidersListModelsResult,
+  ProvidersSetPreferredModelRequest,
+  ProvidersSetExecutionModeRequest,
+} from "../ipc/providers.ipc";
+
+import type {
+  AudioListDevicesRequest,
+  AudioListDevicesResponse,
+  AudioListDevicesResult,
+  AudioPermissionRequest,
+  AudioPermissionResponse,
+  AudioPermissionResult,
+  AudioSessionStartRequest,
+  AudioSessionStartResponse,
+  AudioSessionStartResult,
+  AudioSessionStopRequest,
+  AudioSessionStopResponse,
+  AudioSessionStopResult,
+  AudioSessionStateRequest,
+  AudioSessionStateResponse,
+  AudioSessionStateResult,
+  AudioTranscriptStateRequest,
+  AudioTranscriptStateResponse,
+  AudioTranscriptStateResult,
+  AudioMetricsRequest,
+  AudioMetricsResponse,
+  AudioMetricsResult,
+} from "../../shared/contracts/audio.contract";
+
+import type {
   InterviewAnalysisResult,
   InterviewTaskResult,
   InterviewExecuteAIResult,
+  InterviewDomainClassifyResult,
+  InterviewQuestionUnderstandResult,
+  InterviewPlanAnswerResult,
+  InterviewEvaluateAnswerResult,
+  InterviewCommunicationFeedbackResult,
+  InterviewFollowUpResult,
 } from "../../shared/contracts/interview.contract";
+
+import type {
+  UpdaterCheckResult,
+  UpdaterStatus,
+  UpdateChannel,
+} from "../../shared/types/updater";
+
+import type { OperatingSystem } from "../../shared/types/permissions";
 
 import type {
   InterviewAnalysisRequest,
   InterviewTaskRequest,
+  InterviewDomain,
+  QuestionUnderstanding,
+  ResponseMode,
 } from "../../shared/types/interviews";
 
 /**
@@ -59,6 +139,27 @@ export interface WindowOperationResult {
   readonly success: boolean;
   readonly reason?: string;
   readonly maximized?: boolean;
+}
+
+export interface VeyraWorkspaceProfileApi {
+  list(): Promise<{
+    readonly success: boolean;
+    readonly data?: {
+      readonly profiles: readonly WorkspaceProfileSummary[];
+      readonly activeProfileId?: string;
+    };
+    readonly error?: Error;
+  }>;
+  activate(request: WorkspaceProfileSelectionRequest): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly profileId: string };
+    readonly error?: Error;
+  }>;
+  create(request: WorkspaceProfileCreateRequest): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly profileId: string };
+    readonly error?: Error;
+  }>;
 }
 
 /**
@@ -87,6 +188,11 @@ export interface VeyraHardwareApi {
       readonly forceRefresh?: boolean;
     },
   ): Promise<HardwareModelPlanResponse>;
+  getAssessment(options?: { readonly forceRefresh?: boolean }): Promise<HardwareAssessmentResponse>;
+  installModel(modelId: string): Promise<{ readonly installed: boolean }>;
+  uninstallModel(modelId: string): Promise<{ readonly removed: boolean }>;
+  cancelInstall(modelId: string): Promise<{ readonly cancelled: boolean }>;
+  onInstallProgress(callback: (progress: ModelInstallProgress) => void): () => void;
 }
 
 /**
@@ -100,6 +206,30 @@ export interface VeyraAppApi {
   getEnvironment(): Promise<
     "development" | "production"
   >;
+
+  getPlatformDetails(): Promise<{
+    readonly success: boolean;
+    readonly data?: {
+      readonly os: string;
+      readonly osVersion: string;
+      readonly screenCaptureSupported: boolean;
+      readonly accessibilitySupported: boolean;
+    };
+    readonly error?: string;
+  }>;
+
+  getNotificationPermission(): Promise<{
+    readonly granted: boolean;
+    readonly state: "granted" | "denied" | "default";
+  }>;
+
+  requestNotificationPermission(): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly state: "granted" | "denied" | "default" };
+    readonly error?: string;
+  }>;
+
+  testNotification(): Promise<{ readonly success: boolean; readonly error?: string }>;
 }
 
 /**
@@ -115,6 +245,47 @@ export interface VeyraWindowApi {
   isMaximized(): Promise<boolean>;
 
   isAvailable(): Promise<boolean>;
+}
+
+/**
+ * Overlay window management API.
+ *
+ * The overlay is a transparent, frameless, always-on-top floating window that
+ * renders interview guidance on top of the user's application. All window
+ * operations go through IPC; the renderer never touches Electron internals.
+ */
+export interface VeyraOverlayApi {
+  show(request?: { readonly sessionId?: string }): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  hide(): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  toggle(): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly visible: boolean; readonly opacity: number; readonly alwaysOnTop: boolean };
+    readonly error?: Error;
+  }>;
+
+  getState(): Promise<{
+    readonly success: boolean;
+    readonly data?: {
+      readonly visible: boolean;
+      readonly opacity: number;
+      readonly alwaysOnTop: boolean;
+      readonly x?: number;
+      readonly y?: number;
+      readonly width?: number;
+      readonly height?: number;
+    };
+    readonly error?: Error;
+  }>;
+
+  setOpacity(opacity: number): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  setAlwaysOnTop(alwaysOnTop: boolean): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  setPosition(x: number, y: number): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  setSize(width: number, height: number): Promise<{ readonly success: boolean; readonly error?: Error }>;
 }
 
 /**
@@ -166,6 +337,56 @@ export interface VeyraInterviewApi {
   guidance(
     request: InterviewGuidanceRequest,
   ): Promise<InterviewExecuteAIResult>;
+
+  /**
+   * Classifies the professional domain (e.g. software, data, finance, healthcare, HR).
+   */
+  classifyDomain(
+    question: string,
+  ): Promise<InterviewDomainClassifyResult>;
+
+  /**
+   * Performs deep question understanding (intent, archetype, competencies, requirements).
+   */
+  understandQuestion(
+    question: string,
+    evidenceTexts?: readonly string[],
+  ): Promise<InterviewQuestionUnderstandResult>;
+
+  /**
+   * Constructs an answer planning framework (STAR, STAR-L, PREP, TET, PASR, etc.).
+   */
+  planAnswer(
+    understanding: QuestionUnderstanding,
+    domain: InterviewDomain,
+    responseMode?: ResponseMode,
+  ): Promise<InterviewPlanAnswerResult>;
+
+  /**
+   * Evaluates candidate answer quality across 11 key dimensions.
+   */
+  evaluateAnswer(options: {
+    readonly answerText: string;
+    readonly questionUnderstanding: QuestionUnderstanding;
+    readonly domain: InterviewDomain;
+    readonly targetRole?: string;
+  }): Promise<InterviewEvaluateAnswerResult>;
+
+  /**
+   * Analyzes speech/text for grammar, filler words, awkward phrasing, and tone.
+   */
+  communicationFeedback(
+    text: string,
+  ): Promise<InterviewCommunicationFeedbackResult>;
+
+  /**
+   * Generates grounded interviewer follow-up questions.
+   */
+  generateFollowUps(
+    previousAnswer: string,
+    understanding: QuestionUnderstanding,
+    domain: InterviewDomain,
+  ): Promise<InterviewFollowUpResult>;
 }
 
 /**
@@ -173,7 +394,7 @@ export interface VeyraInterviewApi {
  */
 export interface VeyraDocumentApi {
   /**
-   * Open an authorized file picker and return selected file paths.
+   * Open an authorized file picker and return opaque file handles.
    *
    * The renderer never receives direct filesystem access.
    */
@@ -182,9 +403,7 @@ export interface VeyraDocumentApi {
   ): Promise<{
     readonly success: boolean;
 
-    readonly data?: {
-      readonly filePaths: readonly string[];
-    };
+    readonly data?: DocumentPickerIpcResult;
 
     readonly error?: Error;
   }>;
@@ -200,7 +419,7 @@ export interface VeyraDocumentApi {
   ): Promise<{
     readonly success: boolean;
 
-    readonly data?: unknown;
+    readonly data?: DocumentImportResult;
 
     readonly error?: Error;
   }>;
@@ -213,7 +432,7 @@ export interface VeyraDocumentApi {
   ): Promise<{
     readonly success: boolean;
 
-    readonly data?: unknown;
+    readonly data?: import("../../core/documents/DocumentTypes").ProcessedDocument;
 
     readonly error?: Error;
   }>;
@@ -235,7 +454,7 @@ export interface VeyraDocumentApi {
   list(): Promise<{
     readonly success: boolean;
 
-    readonly data?: readonly unknown[];
+    readonly data?: readonly DocumentListItem[];
 
     readonly error?: Error;
   }>;
@@ -311,12 +530,94 @@ export interface VeyraMemoryApi {
 }
 
 /**
+ * Provider settings (BYOK) API exposed to the renderer.
+ *
+ * No raw API key ever crosses this boundary: credentials are written,
+ * verified, and deleted in the main process. The renderer receives only
+ * status, masked values, model lists, and operation results.
+ */
+export interface VeyraProvidersApi {
+  /**
+   * Returns the execution mode and per-provider status (configured/masked
+   * key, preferred model, models) for the active profile.
+   */
+  getStatus(): Promise<{
+    readonly success: boolean;
+    readonly data?: ProvidersGetStatusResult;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Securely stores a BYOK API key for a provider. The raw secret is
+   * encrypted with OS-backed storage; only status is returned.
+   */
+  saveCredential(
+    request: ProvidersSaveCredentialRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: ProvidersSaveCredentialResult;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Deletes a stored BYOK credential for a provider.
+   */
+  deleteCredential(
+    request: { readonly providerId: string },
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: ProvidersDeleteCredentialResult;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Verifies a stored credential with a provider health check only. No
+   * generation/inference request is issued, so no inference quota is
+   * consumed.
+   */
+  verifyCredential(
+    request: ProvidersVerifyCredentialRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: ProvidersVerifyCredentialResult;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Returns the available models for a provider.
+   */
+  listModels(
+    request: ProvidersListModelsRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: ProvidersListModelsResult;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Sets the user's preferred model for a provider.
+   */
+  setPreferredModel(
+    request: ProvidersSetPreferredModelRequest,
+  ): Promise<{ readonly success: boolean; readonly error?: Error }>;
+
+  /**
+   * Sets the AI execution mode (local-only / cloud-only / hybrid).
+   */
+  setExecutionMode(
+    request: ProvidersSetExecutionModeRequest,
+  ): Promise<{ readonly success: boolean; readonly error?: Error }>;
+}
+
+/**
  * Complete renderer-facing Veyra API.
  */
 export interface VeyraDesktopAPI {
   readonly app: VeyraAppApi;
 
   readonly window: VeyraWindowApi;
+
+  readonly overlay: VeyraOverlayApi;
 
   readonly hardware: VeyraHardwareApi;
 
@@ -327,6 +628,340 @@ export interface VeyraDesktopAPI {
   readonly document: VeyraDocumentApi;
 
   readonly memory: VeyraMemoryApi;
+
+  readonly candidate: VeyraCandidateApi;
+
+  readonly workspaceProfiles: VeyraWorkspaceProfileApi;
+
+  readonly providers: VeyraProvidersApi;
+
+    readonly audio: VeyraAudioApi;
+    readonly audioRuntime: VeyraAudioRuntimeApi;
+
+  readonly practice: VeyraPracticeApi;
+
+  readonly runtime: VeyraRuntimeApi;
+
+  readonly platform: VeyraPlatformApi;
+
+  readonly updater: VeyraUpdaterApi;
+}
+
+export interface VeyraPlatformApi {
+  getState(): Promise<{ authenticated: boolean; secureStorageAvailable: boolean; user?: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
+  signIn(request: { email: string; password: string }): Promise<{ authenticated: boolean; user: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
+  signOut(): Promise<{ authenticated: false }>;
+  registerDevice(): Promise<{ deviceId: string }>;
+  browserSignIn(): Promise<{ authenticated: true; user: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
+  cancelBrowserSignIn(): Promise<{ cancelled: boolean }>;
+  updateProfile(profile: { displayName?: string; locale?: string }): Promise<unknown>;
+  setAiModes(modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }): Promise<{ ok: boolean; modes?: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } }>;
+  openWebsite(destination: "account" | "billing"): Promise<{ opened: boolean }>;
+  refreshAccount(): Promise<{
+    user: { id: string; email: string; emailConfirmed: boolean };
+    profile: Record<string, unknown>;
+    devices: Array<Record<string, unknown>>;
+    currentDevice: Record<string, unknown> | null;
+    entitlements: Array<{ capability: string; entitled: boolean; reason?: string; expiresAt?: string }>;
+    subscription: {
+      id?: string;
+      status?: string;
+      planName?: string;
+      billingInterval?: string;
+      currentPeriodStart?: string;
+      currentPeriodEnd?: string;
+      cancelAtPeriodEnd?: boolean;
+      plan?: { name?: string };
+    } | null;
+    subscriptionTier: string | null;
+    credits: { balanceCents: number; currency: string } | null;
+    usage: Array<Record<string, unknown>>;
+    allowance: {
+      entitled: boolean;
+      reason: string | null;
+      limitCents: number | null;
+      usedCents: number;
+      remainingCents: number | null;
+      percentUsed: number | null;
+      periodStart: string | null;
+      periodEnd: string | null;
+    } | null;
+    usageState: {
+      includedSeconds?: number | null;
+      usedSeconds?: number;
+      remainingSeconds?: number | null;
+      sessionsCount?: number;
+      periodStart?: string | null;
+      periodEnd?: string | null;
+    } | null;
+    aiModes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } | null;
+    providerCredentialMetadata: Array<Record<string, unknown>>;
+    billingCountry: string | null;
+    billingCurrency: string | null;
+    sessionExpiresAt: string;
+    authorization: "authorized" | "revoked" | "pending" | "not_registered";
+  }>;
+}
+
+/**
+ * Updater API exposed to the renderer.
+ */
+export interface VeyraUpdaterApi {
+  checkForUpdates(force?: boolean): Promise<UpdaterCheckResult>;
+  downloadUpdate(version?: string): Promise<{ readonly success: boolean; readonly error?: string }>;
+  installUpdate(restartNow?: boolean): Promise<{ readonly success: boolean; readonly error?: string }>;
+  getStatus(): Promise<UpdaterStatus>;
+  setChannel(channel: UpdateChannel): Promise<{ readonly success: boolean; readonly error?: string }>;
+  setAutoCheck(enabled: boolean): Promise<{ readonly success: boolean; readonly error?: string }>;
+  onProgress(callback: (progress: { readonly percent: number; readonly bytesDownloaded: number; readonly totalBytes: number; readonly speedBytesPerSecond: number; readonly phase: "downloading" | "verifying" | "installing" }) => void): () => void;
+  onStateChange(callback: (status: UpdaterStatus) => void): () => void;
+}
+
+/**
+ * Audio API exposed to the renderer.
+ *
+ * All operations are scoped to audio sessions. The renderer never
+ * receives raw audio buffers or direct microphone access.
+ */
+export interface VeyraAudioApi {
+  /**
+   * Returns available audio input devices.
+   */
+  listDevices(
+    request?: AudioListDevicesRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioListDevicesResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Returns the current microphone permission state.
+   */
+  permissionStatus(
+    request?: AudioPermissionRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioPermissionResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Requests microphone permission.
+   */
+  requestPermission(
+    request?: AudioPermissionRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioPermissionResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Starts an audio capture session.
+   */
+  startSession(
+    request: AudioSessionStartRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioSessionStartResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Stops an audio capture session.
+   */
+  stopSession(
+    request: AudioSessionStopRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioSessionStopResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Returns the current state of an audio session.
+   */
+  sessionState(
+    request: AudioSessionStateRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioSessionStateResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Returns the transcript state for an audio session.
+   */
+  transcriptState(
+    request: AudioTranscriptStateRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioTranscriptStateResponse;
+    readonly error?: Error;
+  }>;
+
+  /**
+   * Returns audio metrics for a session.
+   */
+  metrics(
+    request: AudioMetricsRequest,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: AudioMetricsResponse;
+    readonly error?: Error;
+  }>;
+}
+
+/**
+ * Audio-to-runtime API exposed to the renderer.
+ *
+ * All operations go through IPC. The renderer never receives raw audio
+ * buffers or direct microphone access.
+ */
+export interface VeyraAudioRuntimeApi {
+  startLiveSession(request: {
+    readonly sessionId: string;
+    readonly consentGiven?: boolean;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  stopLiveSession(request: {
+    readonly sessionId: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  liveSessionState(request: {
+    readonly sessionId: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  submitTranscript(request: {
+    readonly sessionId: string;
+    readonly text: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+}
+
+/**
+ * Audio-to-runtime API exposed to the renderer.
+ *
+ * All operations go through IPC. The renderer never receives raw audio
+ * buffers or direct microphone access.
+ */
+export interface VeyraAudioRuntimeApi {
+  startLiveSession(request: {
+    readonly sessionId: string;
+    readonly consentGiven?: boolean;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  stopLiveSession(request: {
+    readonly sessionId: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  liveSessionState(request: {
+    readonly sessionId: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+
+  submitTranscript(request: {
+    readonly sessionId: string;
+    readonly text: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: unknown;
+    readonly error?: Error;
+  }>;
+}
+
+export interface VeyraPracticeApi {
+  createSession(request: unknown): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  getSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  listSessions(request?: unknown): Promise<{ readonly success: boolean; readonly data?: readonly any[]; readonly error?: Error }>;
+  submitAnswer(request: { readonly sessionId: string; readonly questionId: string; readonly answerText: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  nextQuestion(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  pauseSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  resumeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  completeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  getReport(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+}
+export interface VeyraRuntimeApi {
+  createSession(request: { readonly mode: "practice" | "live"; readonly candidateId?: string; readonly targetRole?: string; readonly domain?: string; readonly interviewType?: string; readonly jobDescription?: string; readonly questionCount?: number; readonly title?: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  startSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  pauseSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  resumeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  cancelSession(request: { readonly sessionId: string; readonly reason?: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  completeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  getState(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  processQuestion(request: { readonly sessionId: string; readonly text: string; readonly source?: "typed" | "voice_transcript" | "screen_context" | "practice_answer"; readonly generateAI?: boolean; readonly aiProvider?: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  submitAnswer(request: { readonly sessionId: string; readonly questionId: string; readonly answerText: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+}
+export interface VeyraCandidateApi {
+  listProfiles(): Promise<{
+    readonly success: boolean;
+    readonly data?: readonly CandidateProfile[];
+    readonly error?: Error;
+  }>;
+  getProfile(request: CandidateProfileRequest): Promise<{
+    readonly success: boolean;
+    readonly data?: CandidateProfile;
+    readonly error?: Error;
+  }>;
+  saveProfile(request: CandidateProfileSaveRequest): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly candidateId: string };
+    readonly error?: Error;
+  }>;
+  deleteProfile(request: CandidateProfileRequest): Promise<{
+    readonly success: boolean;
+    readonly error?: Error;
+  }>;
+  listRecords(request: CandidateRecordRequest): Promise<{
+    readonly success: boolean;
+    readonly data?: readonly (
+      | CandidateExperience
+      | CandidateProject
+      | CandidateSkill
+      | CandidateStory
+    )[];
+    readonly error?: Error;
+  }>;
+  getRecord(request: CandidateRecordRequest & { readonly recordId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: CandidateExperience | CandidateProject | CandidateSkill | CandidateStory;
+    readonly error?: Error;
+  }>;
+  saveRecord(request: CandidateRecordSaveRequest): Promise<{
+    readonly success: boolean;
+    readonly error?: Error;
+  }>;
+  deleteRecord(request: CandidateRecordRequest & { readonly recordId: string }): Promise<{
+    readonly success: boolean;
+    readonly error?: Error;
+  }>;
 }
 
 /**
@@ -341,6 +976,7 @@ export interface VeyraDesktopAPI {
  * window.veyra.interview
  * window.veyra.document
  * window.veyra.memory
+ * window.veyra.candidate
  */
 declare global {
   interface Window {

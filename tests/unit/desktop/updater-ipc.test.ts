@@ -1,0 +1,443 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import type { IpcMain, BrowserWindow } from "electron";
+
+vi.mock("electron", () => ({
+  ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
+  app: { getVersion: () => "0.5.7", isPackaged: false },
+  dialog: { showMessageBox: vi.fn() },
+}));
+
+vi.mock("electron-updater", () => ({
+  autoUpdater: {
+    autoDownload: false,
+    autoInstallOnAppQuit: false,
+    allowPrerelease: false,
+    allowDowngrade: false,
+    logger: null,
+    checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
+    quitAndInstall: vi.fn(),
+    on: vi.fn(),
+    removeAllListeners: vi.fn(),
+  },
+}));
+
+vi.mock("electron-store", () => ({
+  default: class MockStore {
+    private data = new Map<string, unknown>();
+    get<T>(key: string, fallback: T): T {
+      return this.data.has(key) ? (this.data.get(key) as T) : fallback;
+    }
+    set(key: string, value: unknown): void {
+      this.data.set(key, value);
+    }
+  },
+}));
+
+import {
+  formatUpdaterError,
+  getUpdaterPlatformSupport,
+  registerUpdaterIpc,
+  validateUpdateFeedUrl,
+  type UpdaterDialogLike,
+  type UpdaterLike,
+  type UpdaterStoreLike,
+} from "../../../desktop/ipc/updater.ipc";
+import {
+  compareReleaseVersions,
+  isBelowMinimumSupportedVersion,
+  isSupportedReleaseVersion,
+} from "../../../desktop/services/update-policy";
+import { UPDATER_IPC_CHANNELS } from "../../../shared/contracts/updater.contract";
+
+class MockUpdater extends EventEmitter implements UpdaterLike {
+  channel?: string;
+  autoDownload = false;
+  autoInstallOnAppQuit = false;
+  allowPrerelease = false;
+  allowDowngrade = false;
+  logger: UpdaterLike["logger"] = null;
+  setFeedURL = vi.fn();
+  checkForUpdates = vi.fn();
+  downloadUpdate = vi.fn();
+  quitAndInstall = vi.fn();
+}
+
+function makeStore(initial: Record<string, unknown> = {}): UpdaterStoreLike {
+  const data = new Map<string, unknown>(Object.entries(initial));
+  return {
+    get<T>(key: string, fallback: T): T {
+      return data.has(key) ? (data.get(key) as T) : fallback;
+    },
+    set(key: string, value: unknown): void {
+      data.set(key, value);
+    },
+  };
+}
+
+function makeIpcMain() {
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const ipcMain = {
+    handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+      handlers.set(channel, handler);
+    }),
+    removeHandler: vi.fn((channel: string) => {
+      handlers.delete(channel);
+    }),
+  } as unknown as IpcMain;
+  return { ipcMain, handlers };
+}
+
+function makeWindow() {
+  const send = vi.fn();
+  const window = {
+    isDestroyed: () => false,
+    webContents: { id: 42, send },
+  } as unknown as BrowserWindow;
+  return { window, send };
+}
+
+function makeEvent(destroyed = false, subframe = false, senderId = 42) {
+  const mainFrame = {};
+  return {
+    sender: { id: senderId, isDestroyed: () => destroyed, mainFrame },
+    senderFrame: subframe ? {} : mainFrame,
+  };
+}
+
+describe("updater platform support & validation helpers", () => {
+  it("compares supported stable and beta versions for minimum-version gating", () => {
+    expect(isSupportedReleaseVersion("0.5.8-beta.2")).toBe(true);
+    expect(isSupportedReleaseVersion("0.5.8-rc.1")).toBe(false);
+    expect(isSupportedReleaseVersion("9007199254740992.0.0")).toBe(false);
+    expect(compareReleaseVersions("0.5.8-beta.10", "0.5.8-beta.2")).toBeGreaterThan(0);
+    expect(compareReleaseVersions("0.5.8-beta.10", "0.5.8")).toBeLessThan(0);
+    expect(isBelowMinimumSupportedVersion("0.5.7", "0.5.8")).toBe(true);
+    expect(isBelowMinimumSupportedVersion("0.5.8", "0.5.8")).toBe(false);
+  });
+
+  it("disables in-app updates for Windows portable and non-AppImage Linux packages", () => {
+    expect(getUpdaterPlatformSupport("win32", {})).toEqual({ supported: true });
+    expect(getUpdaterPlatformSupport("win32", { PORTABLE_EXECUTABLE_DIR: "D:\\Portable" }).supported).toBe(false);
+    expect(getUpdaterPlatformSupport("linux", { APPIMAGE: "/tmp/veyra.AppImage" })).toEqual({ supported: true });
+    expect(getUpdaterPlatformSupport("linux", {}).supported).toBe(false);
+    expect(getUpdaterPlatformSupport("darwin", {})).toEqual({ supported: true });
+  });
+
+  it("accepts only HTTPS feed URLs without embedded credentials", () => {
+    expect(validateUpdateFeedUrl(undefined)).toBeUndefined();
+    expect(validateUpdateFeedUrl("")).toBeUndefined();
+    expect(validateUpdateFeedUrl("https://releases.veyra.example/desktop/")).toBe("https://releases.veyra.example/desktop");
+    expect(() => validateUpdateFeedUrl("http://releases.veyra.example/desktop")).toThrow(/HTTPS/);
+    expect(() => validateUpdateFeedUrl("https://user:pass@releases.veyra.example")).toThrow(/credentials/);
+    expect(() => validateUpdateFeedUrl("not-a-url")).toThrow(/Invalid/);
+  });
+
+  it("formats offline, integrity, 404, and macOS signing errors cleanly", () => {
+    expect(formatUpdaterError(new Error("getaddrinfo ENOTFOUND github.com"), "win32")).toMatch(/internet connection/i);
+    expect(formatUpdaterError(new Error("sha512 checksum mismatch"), "win32")).toMatch(/integrity/i);
+    expect(formatUpdaterError(new Error("HttpError: 404 Not Found"), "linux")).toMatch(/No compatible release/i);
+    expect(formatUpdaterError(new Error("Could not get code signature for running application"), "darwin")).toMatch(/signed and notarized/i);
+  });
+});
+
+describe("registerUpdaterIpc", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("runs check -> download -> install lifecycle with explicit user consent and progress broadcasts", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window, send } = makeWindow();
+    const store = makeStore();
+
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: {
+        version: "0.5.8",
+        releaseDate: "2026-12-04T00:00:00Z",
+        releaseNotes: "Stability improvements",
+        files: [{ url: "https://github.com/Mathew-code01/Veyra/releases/download/v0.5.8/Veyra-Setup-0.5.8.exe", size: 1024 }],
+      },
+    });
+    updater.downloadUpdate.mockImplementation(async () => {
+      updater.emit("download-progress", { percent: 50, transferred: 512, total: 1024, bytesPerSecond: 256 });
+      updater.emit("update-downloaded", { version: "0.5.8" });
+      return ["C:\\temp\\Veyra-Setup-0.5.8.exe"];
+    });
+
+    const cleanup = registerUpdaterIpc({
+      mainWindow: () => window,
+      ipcMain,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    expect(updater.autoDownload).toBe(false);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+    expect(updater.allowDowngrade).toBe(false);
+    expect(updater.channel).toBe("latest");
+
+    const checkResult = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(), { force: true });
+    expect(checkResult.success).toBe(true);
+    expect(checkResult.data).toMatchObject({ hasUpdate: true, latestVersion: "0.5.8", currentVersion: "0.5.7" });
+
+    const downloadResult = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent(), { version: "0.5.8" });
+    expect(downloadResult).toEqual({ success: true });
+    expect(send).toHaveBeenCalledWith(UPDATER_IPC_CHANNELS.ON_DOWNLOAD_PROGRESS, expect.objectContaining({ percent: 50 }));
+
+    // Defer install ("Later")
+    const deferResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: false });
+    expect(deferResult).toEqual({ success: true });
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+
+    // Explicit restart to install
+    const installResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(installResult).toEqual({ success: true });
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+
+    cleanup();
+    expect(handlers.size).toBe(0);
+  });
+
+  it("handles offline errors, corrupted downloads, and allows retrying", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    const store = makeStore();
+
+    updater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    const failedCheck = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(failedCheck.success).toBe(false);
+    expect(failedCheck.error).toMatch(/internet connection/i);
+
+    updater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    const retryCheck = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(retryCheck.success).toBe(true);
+
+    updater.downloadUpdate.mockRejectedValueOnce(new Error("sha512 checksum mismatch"));
+    const failedDownload = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    expect(failedDownload.success).toBe(false);
+    expect(failedDownload.error).toMatch(/integrity/i);
+
+    updater.downloadUpdate.mockResolvedValueOnce(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+    const retryDownload = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    expect(retryDownload).toEqual({ success: true });
+  });
+
+  it("prevents installing updates during an active interview session", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    updater.downloadUpdate.mockResolvedValue(["/tmp/veyra"]);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+      isSessionActive: () => true,
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    const installResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(installResult.success).toBe(false);
+    expect(installResult.error).toMatch(/interview session/i);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("supports channel switching, autoCheck persistence, and rejects invalid channels or destroyed senders", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    const store = makeStore();
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: { VEYRA_UPDATE_FEED_URL: "https://updates.veyra.example/releases" },
+    });
+
+    expect(updater.setFeedURL).toHaveBeenCalledWith({
+      provider: "generic",
+      url: "https://updates.veyra.example/releases",
+      channel: "latest",
+    });
+
+    const badChannel = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "nightly" });
+    expect(badChannel.success).toBe(false);
+
+    const betaRes = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "beta" });
+    expect(betaRes).toEqual({ success: true });
+    expect(updater.allowPrerelease).toBe(true);
+    expect(updater.channel).toBe("beta");
+    expect(updater.allowDowngrade).toBe(false);
+    expect(updater.setFeedURL).toHaveBeenLastCalledWith({
+      provider: "generic",
+      url: "https://updates.veyra.example/releases",
+      channel: "beta",
+    });
+
+    const stableRes = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "stable" });
+    expect(stableRes).toEqual({ success: true });
+    expect(updater.channel).toBe("latest");
+    expect(updater.allowPrerelease).toBe(false);
+    expect(updater.allowDowngrade).toBe(false);
+
+    await handlers.get(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK)!(makeEvent(), { enabled: false });
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.channel).toBe("stable");
+    expect(status.autoCheck).toBe(false);
+
+    await expect(handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(true))).rejects.toThrow(/sender/);
+    await expect(handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(false, true))).rejects.toThrow(/subframe/);
+    await expect(handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(false, false, 99))).rejects.toThrow(/application window/);
+    expect((await handlers.get(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK)!(makeEvent(), { enabled: "false" })).success).toBe(false);
+  });
+
+  it("reports invalid update-feed configuration without changing the selected channel", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    const store = makeStore();
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: { VEYRA_UPDATE_FEED_URL: "http://updates.veyra.example/releases" },
+    });
+
+    const result = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "beta" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/HTTPS/);
+    expect(updater.channel).toBe("latest");
+    expect(store.get("channel", "stable")).toBe("stable");
+  });
+
+  it("blocks update installation when active-session state cannot be determined", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    updater.downloadUpdate.mockResolvedValue(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+      isSessionActive: () => {
+        throw new Error("database unavailable");
+      },
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    const result = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent());
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/could not be ruled out/i);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("rejects updater IPC when the application window is unavailable", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    registerUpdaterIpc({
+      ipcMain,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    await expect(handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent())).rejects.toThrow(/window is unavailable/i);
+  });
+
+  it("prompts on startup check when packaged and downloads only when user confirms dialog", async () => {
+    vi.useFakeTimers();
+    const updater = new MockUpdater();
+    const { ipcMain } = makeIpcMain();
+    const showMessageBox = vi
+      .fn()
+      .mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+      .mockResolvedValueOnce({ response: 1, checkboxChecked: false });
+    const dialogApi = { showMessageBox } as unknown as UpdaterDialogLike;
+
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    updater.downloadUpdate.mockResolvedValue(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+
+    const cleanup = registerUpdaterIpc({
+      ipcMain,
+      updater,
+      dialog: dialogApi,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: true,
+      platform: "win32",
+      env: {},
+      startupDelayMs: 100,
+      checkIntervalMs: 100_000,
+    });
+
+    await vi.advanceTimersByTimeAsync(150);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+
+    cleanup();
+    vi.useRealTimers();
+  });
+});

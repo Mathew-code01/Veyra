@@ -12,15 +12,26 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "resolveJsonModule": true,
+    "types": ["vite/client", "node", "electron"],
     "isolatedModules": true,
-    "noEmit": true,
     "jsx": "react-jsx",
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["client/src/*"],
-      "@shared/*": ["shared/*"],
-      "@core/*": ["core/*"]
-    }
+      "@/*": ["./client/src/*"],
+      "@shared/*": ["./shared/*"],
+      "@core/*": ["./core/*"]
+    },
+    "typeRoots": ["src/@types", "node_modules/@types"],
+    "composite": true,
+    "emitDeclarationOnly": true
   },
-  "include": ["client/src", "shared", "core"]
+  "include": [
+    "client/src",
+    "shared",
+    "core",
+    "database",
+    "desktop",
+    "src/global.d.ts",
+    "src/tanstack-react-query.d.ts",
+    "client/src/types"
+  ]
 }

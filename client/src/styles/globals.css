@@ -7,28 +7,54 @@
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
 
-  --color-background: #09090b;
-  --color-foreground: #fafafa;
+  --color-background: #F4F5F8;
+  --color-foreground: #282733;
 
-  --color-card: #111113;
-  --color-card-foreground: #fafafa;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #282733;
 
-  --color-muted: #18181b;
-  --color-muted-foreground: #a1a1aa;
+  --color-muted: #EEF0F6;
+  --color-muted-foreground: #6B7694;
 
-  --color-border: #27272a;
+  --color-border: #E8E8ED;
 
-  --color-primary: #8b5cf6;
+  --color-primary: #6352c8;
   --color-primary-foreground: #ffffff;
 
-  --color-success: #22c55e;
-  --color-warning: #f59e0b;
-  --color-danger: #ef4444;
-  --color-info: #3b82f6;
+  --color-success: #1F8A5B;
+  --color-success-surface: #E6F5EE;
+  --color-warning: #9A6200;
+  --color-warning-surface: #FFF4DC;
+  --color-danger: #C23B3B;
+  --color-danger-surface: #FDECEC;
+  --color-info: #2B6CB0;
+  --color-info-surface: #E8F1FB;
+  --color-brand-soft: #F0EDFF;
+  --color-brand-muted: #DCD6FF;
+  --color-brand-strong: #5748B8;
+  --color-ink-muted: #555563;
+  --color-ink-subtle: #7E7E89;
 }
 
 :root {
-  color-scheme: dark;
+  --veyra-space-1: 4px;
+  --veyra-space-2: 8px;
+  --veyra-space-3: 12px;
+  --veyra-space-4: 16px;
+  --veyra-space-5: 20px;
+  --veyra-space-6: 24px;
+  --veyra-space-7: 28px;
+  --veyra-space-8: 32px;
+  --veyra-radius-control: 10px;
+  --veyra-radius-card: 14px;
+  --veyra-sidebar-width: 224px;
+  --veyra-sidebar-compact-width: 68px;
+  --veyra-titlebar-height: 40px;
+  --veyra-header-height: 56px;
+}
+
+:root {
+  color-scheme: light;
 }
 
 * {
@@ -44,24 +70,29 @@ body,
   margin: 0;
 }
 
-html {
-  background: var(--color-background);
-}
+html { background: var(--color-background); }
 
 body {
   min-height: 100vh;
   overflow-x: hidden;
-  background:
-    radial-gradient(
-      circle at 50% -10%,
-      rgba(139, 92, 246, 0.1),
-      transparent 40%
-    ),
-    var(--color-background);
+  background: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+#root { isolation: isolate; }
+
+.app-theme-light main,
+.app-theme-light [data-page-container] {
+  animation: workspace-arrive 320ms cubic-bezier(.2,.75,.25,1) both;
+}
+
+@keyframes workspace-arrive {
+  from { opacity: .01; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 button,
@@ -79,9 +110,7 @@ button:disabled {
   cursor: not-allowed;
 }
 
-::selection {
-  background: rgba(139, 92, 246, 0.35);
-}
+::selection { background: #EAE4FF; }
 
 ::-webkit-scrollbar {
   width: 8px;
@@ -93,10 +122,34 @@ button:disabled {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: #d5d9e4;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: #b9bfd0;
 }
+:focus-visible { outline: 2px solid #5145cd; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+
+/* Light-first workspace surfaces. The standalone Electron overlay keeps its own dark glass theme. */
+.app-theme-light :is(h1,h2,h3,h4,h5,h6,p,span,div,label).text-white { color: #111827; }
+.app-theme-light .dashboard-hero.text-white { color: #ffffff; }
+.app-theme-light .text-zinc-50,
+.app-theme-light .text-zinc-100 { color: #1f2937; }
+.app-theme-light .text-zinc-200 { color: #334155; }
+.app-theme-light .text-zinc-300 { color: #475569; }
+.app-theme-light .text-zinc-400 { color: #647084; }
+.app-theme-light .text-zinc-500 { color: #788397; }
+.app-theme-light [class~="bg-black/10"],
+.app-theme-light [class~="bg-black/20"],
+.app-theme-light [class~="bg-black/30"] { background-color: #f8f9fc; }
+.app-theme-light [class~="border-white/10"],
+.app-theme-light [class~="border-white/15"] { border-color: #e2e6ef; }
+.app-theme-light input,
+.app-theme-light textarea,
+.app-theme-light select { color: #111827; background-color: #ffffff; border-color: #d6dbe6; }
+.app-theme-light input::placeholder,
+.app-theme-light textarea::placeholder { color: #8993a5; }
+.app-theme-light [class~="hover:bg-white/5"]:hover,
+.app-theme-light [class~="hover:bg-white/10"]:hover { background-color: #f1f3f8; }

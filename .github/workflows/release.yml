@@ -1,0 +1,258 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*", "v*.*.*-beta.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate release tag against application version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const tag = process.env.RELEASE_TAG;
+            const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+            if (!/^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag) || tag.slice(1) !== version) {
+              console.error(`Release tag ${tag} must exactly match package version ${version} (stable or beta.N).`);
+              process.exit(1);
+            }
+          '
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run veyra:secret:check
+      - run: npm audit --audit-level=high
+      - run: npm test
+      - run: npm run test:release
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:icons
+      - name: Package Windows (NSIS + Portable)
+        run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Record Windows signing status
+        shell: pwsh
+        run: |
+          $executables = @(Get-ChildItem dist -Filter *.exe -File)
+          $signed = $executables.Count -gt 0 -and @($executables | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }).Count -eq 0
+          @{ signed = $signed } | ConvertTo-Json -Compress | Set-Content dist/windows-signing.json -Encoding utf8
+          Write-Host "Windows executables signed: $signed"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/*.yml
+            dist/windows-signing.json
+          if-no-files-found: error
+
+  build-macos:
+    needs: verify
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:icons
+      - name: Package macOS
+        shell: bash
+        run: |
+          if [[ -n "$CSC_LINK" ]]; then
+            npx electron-builder --mac --x64 --arm64 --config electron-builder.yml --publish never
+          else
+            echo "No Developer ID certificate configured; producing explicitly unsigned macOS preview packages."
+            npx electron-builder --mac --x64 --arm64 --config electron-builder.yml -c.mac.identity=null -c.mac.hardenedRuntime=false --publish never
+          fi
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: true
+      - name: Report signing state
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for arch in x64 arm64; do
+            native_arch=x86_64
+            if [[ "$arch" == arm64 ]]; then native_arch=arm64; fi
+            signed=false
+            notarized=false
+            while IFS= read -r app; do
+              executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)
+              [[ -n "$executable" ]] || continue
+              binary="$app/Contents/MacOS/$executable"
+              architectures=$(lipo -archs "$binary" 2>/dev/null || true)
+              if [[ " $architectures " == *" $native_arch "* ]] && codesign --verify --deep --strict "$app" >/dev/null 2>&1; then
+                signed=true
+                break
+              fi
+            done < <(find dist -type d -name '*.app' -print)
+            image="dist/Veyra-${version}-${arch}.dmg"
+            if [[ "$signed" == true && -f "$image" ]] && xcrun stapler validate "$image" >/dev/null 2>&1; then
+              notarized=true
+            fi
+            printf '{"arch":"%s","signed":%s,"notarized":%s}\n' "$arch" "$signed" "$notarized" > "dist/macos-signing-${arch}.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/*.yml
+            dist/macos-signing-*.json
+          if-no-files-found: error
+
+  build-linux:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common rpm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:icons
+      - run: npx electron-builder --linux --x64 --config electron-builder.yml --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+            dist/*.yml
+          if-no-files-found: error
+
+  stage-draft:
+    name: Stage draft release (not public)
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-macos, build-linux]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Validate version, artifacts, and updater metadata
+        env:
+          MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          test "$VERSION" = "$PACKAGE_VERSION" || { echo "Tag/package version mismatch"; exit 1; }
+          node scripts/create-release-manifest.mjs dist "$VERSION"
+          node scripts/verify-release-manifest.mjs dist/release-manifest.json dist
+          cat dist/RELEASE_READINESS.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Require notarization for stable releases
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: node -e "const m=require('./dist/release-manifest.json'); if(!m.windows.signed || !m.macOS.signed || !m.macOS.notarized) { console.error('Stable releases require signed Windows packages and signed, notarized macOS packages. Use a beta prerelease until signing is configured.'); process.exit(1); }"
+      - name: Add release notes
+        run: |
+          cat > dist/RELEASE_NOTES.md <<EOF
+          # VEYRA Desktop ${GITHUB_REF_NAME}
+
+          Cross-platform desktop release. See the attached \`release-manifest.json\`, \`RELEASE_READINESS.md\`, and \`SHA256SUMS.txt\` for verified platform, architecture, format, size, and SHA-256 values.
+
+          macOS signing and notarization status is reported in the manifest. If unsigned, macOS may block first launch; only install if you trust the source.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-readiness-report
+          path: |
+            dist/release-manifest.json
+            dist/RELEASE_READINESS.md
+            dist/SHA256SUMS.txt
+      - name: Refuse to overwrite an existing GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "A GitHub Release already exists for $GITHUB_REF_NAME; refusing to mutate or republish it."
+            exit 1
+          fi
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VEYRA Desktop ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+            dist/*.yml
+            dist/*.blockmap
+            dist/SHA256SUMS.txt
+            dist/release-manifest.json
+            dist/RELEASE_READINESS.md
+            dist/RELEASE_NOTES.md
+      - name: Verify staged draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > dist/github-release.json
+          node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$GITHUB_REF_NAME" draft
+          {
+            echo "## Draft release staged — not public"
+            echo
+            echo "- Tag: \`$GITHUB_REF_NAME\`"
+            echo "- Release URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .html_url)"
+            echo "- All packages, checksums, and updater metadata were verified against the draft assets."
+            echo "- This workflow did not publish the release. Use the separate manual approval workflow only after founder approval."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,117 @@
+appId: com.veyra.desktop
+productName: VEYRA
+copyright: Copyright © 2026 VEYRA. All rights reserved.
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - dist-electron/**/*
+  - client/dist/**/*
+  - package.json
+
+extraMetadata:
+  name: veyra
+  productName: VEYRA
+  description: Privacy-first AI interview copilot desktop application.
+  author: VEYRA
+
+asar: true
+asarUnpack:
+  - node_modules/better-sqlite3/**/*
+  - node_modules/onnxruntime-node/**/*
+
+npmRebuild: false
+
+compression: normal
+detectUpdateChannel: true
+
+win:
+  icon: build/icons/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: Veyra-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Veyra
+  license: build/license.txt
+  artifactName: Veyra-Setup-${version}.${ext}
+  differentialPackage: true
+
+portable:
+  artifactName: Veyra-Portable-${version}.${ext}
+
+mac:
+  icon: build/icons/icon.icns
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements/macos.entitlements.plist
+  entitlementsInherit: build/entitlements/macos.inherit.entitlements.plist
+  artifactName: Veyra-${version}-${arch}.${ext}
+
+dmg:
+  contents:
+    - x: 130
+      y: 220
+      type: link
+      path: /Applications
+    - x: 410
+      y: 220
+      type: file
+  window:
+    width: 540
+    height: 380
+
+linux:
+  icon: build/icons
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+    - target: rpm
+      arch:
+        - x64
+    - target: tar.gz
+      arch:
+        - x64
+  category: Office
+  maintainer: Veyra Team <support@veyra.app>
+  artifactName: Veyra-${version}-${arch}.${ext}
+  executableName: veyra
+  desktop:
+    entry:
+      Name: Veyra
+      Comment: Privacy-first AI interview copilot
+      Categories: Office;Utility;
+
+publish:
+  provider: github
+  owner: Mathew-code01
+  repo: Veyra
+  releaseType: release

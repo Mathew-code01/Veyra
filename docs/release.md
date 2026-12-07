@@ -1,69 +1,17 @@
 # Desktop Release Process
 
-## Stages
+The GitHub-only release, updater, signing, website, and manual testing procedures are documented in [release-distribution.md](./release-distribution.md).
 
-1. Development
-2. Internal validation
-3. Release candidate
-4. Production release
-5. Monitoring
+## Release controls
 
-## Pre-release checklist
+- Release workflow trigger: a new `vX.Y.Z` stable tag or `vX.Y.Z-beta.N` beta tag that exactly matches `package.json`.
+- No arbitrary branch push publishes a Release. The workflow stages assets as a draft, verifies them, then publishes.
+- Existing GitHub Releases are not overwritten. Use a new version/tag for fixes.
+- Stable publishing requires signed Windows installers and signed/notarized macOS packages. Beta builds may be unsigned previews and must be labeled accordingly.
+- Keep previous stable releases available for installed clients and differential updates.
 
-- [ ] Typecheck passes
-- [ ] Lint passes
-- [ ] Tests pass
-- [ ] Production build passes
-- [ ] Installer launches
-- [ ] Version is correct
-- [ ] Assets are packaged
-- [ ] Permissions work
-- [ ] Credentials are secure
-- [ ] Database migrations are tested
-- [ ] Temporary data cleanup works
-- [ ] Update configuration is correct
-- [ ] Release notes are ready
+## Before tagging
 
-## Packaging
+Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:release`, and `npm run build`. Review the version, release notes, generated artifact names, checksums, updater metadata, signing status, and workflow permissions. A CI artifact or workflow pass does not prove that an installer launches or an update installs.
 
-Electron Builder creates platform-specific artifacts. Production distribution should use platform-appropriate signing.
-
-## Windows
-
-Validate install, upgrade, uninstall, signed binaries, and preservation of user data.
-
-## macOS
-
-Validate signing, notarization, permissions, entitlements, install, upgrade, and uninstall.
-
-## Updates
-
-Update packages must be authenticated and integrity-checked.
-
-## Rollback
-
-Keep previous release artifacts available and define a process for stopping a faulty rollout.
-
-## Versioning
-
-Use semantic versioning where practical:
-
-- MAJOR — incompatible changes;
-- MINOR — compatible features;
-- PATCH — fixes.
-
-## CI/CD
-
-Release automation should:
-
-1. check out a tag;
-2. install locked dependencies;
-3. lint;
-4. typecheck;
-5. test;
-6. build;
-7. package;
-8. sign;
-9. publish.
-
-Signing and publishing secrets belong in CI secret storage.
+Do not create a public production tag until signing credentials are configured and the founder has approved the release.

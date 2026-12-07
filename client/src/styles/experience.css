@@ -1,0 +1,203 @@
+/* client/src/styles/experience.css
+ *
+ * Small, composable motion and surface helpers for the desktop workspace.
+ * Everything here degrades to a static state when the user prefers reduced
+ * motion. No layout-shifting animations are used for content that carries
+ * status or evidence.
+ */
+
+/* Token aliases used by the redesigned workspace. They mirror the shared
+ * design system so these screens keep their intended surfaces even when a
+ * partial checkout does not yet contain every semantic token. */
+@theme {
+  --color-canvas: #f5f6fa;
+
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f9fc;
+  --color-surface-tint: #f2f0fb;
+
+  --color-line: #e6e8f0;
+  --color-line-strong: #d9dde9;
+
+  --color-ink: #262738;
+  --color-ink-soft: #5b6178;
+  --color-ink-faint: #838a9e;
+
+  --color-brand: #5b4fc0;
+  --color-brand-strong: #4a3ea6;
+  --color-brand-soft: #f0eefc;
+  --color-brand-muted: #dcd6f5;
+  --color-brand-line: #ded9f5;
+
+  --color-success: #1f8a5b;
+  --color-success-surface: #e8f5ee;
+  --color-warning: #946000;
+  --color-warning-surface: #fff5de;
+  --color-danger: #be4242;
+  --color-danger-surface: #fdeeee;
+  --color-info: #2b6cb0;
+  --color-info-surface: #eaf2fb;
+}
+
+:root {
+  --veyra-ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --veyra-shadow-lift:
+    0 1px 2px rgba(28, 30, 54, 0.04),
+    0 18px 40px -32px rgba(28, 30, 54, 0.45);
+}
+
+.veyra-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px rgba(28, 30, 54, 0.03),
+    0 14px 34px -30px rgba(28, 30, 54, 0.35);
+}
+
+.veyra-eyebrow {
+  color: var(--color-brand-strong);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.veyra-title {
+  color: var(--color-ink);
+  font-size: 28px;
+  font-weight: 640;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.veyra-subtitle {
+  color: var(--color-ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.veyra-label {
+  display: block;
+  color: var(--color-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.veyra-input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.veyra-input::placeholder {
+  color: #949aab;
+}
+
+.veyra-input:focus-visible {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px rgba(91, 79, 192, 0.14);
+  outline: none;
+}
+
+.veyra-input:disabled {
+  background: var(--color-surface-soft);
+  color: var(--color-ink-faint);
+}
+
+.veyra-lift {
+  transition:
+    transform 180ms var(--veyra-ease-out),
+    box-shadow 180ms var(--veyra-ease-out),
+    border-color 180ms var(--veyra-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .veyra-lift:hover {
+    transform: translateY(-1px);
+    border-color: var(--color-line-strong, #d9dde9);
+    box-shadow: var(--veyra-shadow-lift);
+  }
+}
+
+.veyra-enter {
+  animation: veyra-enter 260ms var(--veyra-ease-out) both;
+}
+
+@keyframes veyra-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.veyra-stagger > * {
+  animation: veyra-enter 280ms var(--veyra-ease-out) both;
+}
+
+.veyra-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.veyra-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.veyra-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.veyra-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.veyra-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.veyra-stagger > *:nth-child(7) { animation-delay: 240ms; }
+.veyra-stagger > *:nth-child(8) { animation-delay: 280ms; }
+
+.veyra-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-muted, #eef0f6);
+}
+
+.veyra-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+  animation: veyra-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes veyra-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* A quiet scroll edge that keeps dense panes from feeling clipped. */
+.veyra-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.veyra-overlay-surface {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(250, 250, 253, 0.86));
+  backdrop-filter: blur(24px) saturate(1.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veyra-enter,
+  .veyra-stagger > *,
+  .veyra-skeleton::after {
+    animation: none !important;
+  }
+
+  .veyra-lift,
+  .veyra-lift:hover {
+    transform: none;
+    transition: none;
+  }
+}
