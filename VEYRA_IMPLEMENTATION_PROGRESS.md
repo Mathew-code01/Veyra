@@ -372,3 +372,8 @@ Branch: `feat/desktop-premium-experience`, stacked on
 - Not merged into `main`: the base branch contains another agent's updater /
   distribution work and uncommitted shared UI/packaging changes that were not
   authored or verified here.
+- Clean-checkout verification: a detached worktree at the branch tip passed
+  `npm run typecheck` and `npm run build:client`. Its full test rerun scored
+  346/351; the two failures were the other agent's untracked generated
+  `build/icons/` assets and a flaky practice-session temp-DB cleanup, not
+  changes in this pass. The same suite passes 351/351 in the main worktree.

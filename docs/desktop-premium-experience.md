@@ -45,8 +45,9 @@ Branch: `feat/desktop-premium-experience` (stacked on `feat/desktop-cross-platfo
 |---|---|
 | `npm run typecheck` | PASS |
 | `npm run lint` | PASS (0 errors; 1 pre-existing `react-hooks/exhaustive-deps` warning in `usePermissions` callback) |
-| `npm test` | PASS — 62 files, 351 tests |
+| `npm test` | PASS in the main worktree — 62 files, 351 tests. A clean detached-worktree rerun at the committed tip produced 346/351: two failures came from the other agent's untracked generated `build/icons/` assets and a flaky practice-session temp-database cleanup; neither touches this branch's files. |
 | `npm run build` (typecheck + client + electron) | PASS |
+| Clean checkout of the branch (`typecheck` + `build:client`) | PASS (detached worktree at the commit tip, no other agent changes present) |
 | Production renderer screenshots (Chrome, mocked bridge) | Dashboard, Live copilot, Settings AI/Privacy/Updates, mobile Dashboard, overlay, onboarding — no console errors |
 | Real Electron launch | PASS after the duplicate-IPC fix; window title `Veyra — Interview Studio`, real `window.veyra` bridge reports version `0.5.7`, platform `win32`, runtime/audio/updater APIs present, no console errors |
 | Real Electron screenshots | `electron-first-run.png` (onboarding) and `electron-final.png` (Dashboard) captured over CDP from the actual Electron renderer |
