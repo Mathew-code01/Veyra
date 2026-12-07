@@ -1,0 +1,133 @@
+name: Publish approved release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing draft release tag to publish after founder approval
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-approval-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify and publish approved draft
+    runs-on: ubuntu-latest
+    environment: release-approval
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require dispatch from the default branch and validate tag
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "Run this publication workflow from the default branch after reviewing its protections."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            echo "The release tag must be vX.Y.Z or vX.Y.Z-beta.N."
+            exit 1
+          fi
+      - name: Verify release state and uploaded assets
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p dist
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release.json
+          gh release download "$RELEASE_TAG" --pattern release-manifest.json --dir dist
+          RELEASE_DRAFT=$(jq -r .draft dist/github-release.json)
+          MANIFEST_STATE=$(jq -r .publicationStatus dist/release-manifest.json)
+          if [[ "$RELEASE_DRAFT" == true ]]; then
+            node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$RELEASE_TAG" draft "$MANIFEST_STATE"
+            echo "release_state=draft" >> "$GITHUB_OUTPUT"
+          elif [[ "$RELEASE_DRAFT" == false && "$MANIFEST_STATE" == published ]]; then
+            node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$RELEASE_TAG" published published
+            echo "release_state=published" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release and manifest are in an unsupported partial-publication state."
+            exit 1
+          fi
+          echo "manifest_state=$MANIFEST_STATE" >> "$GITHUB_OUTPUT"
+      - name: Require signing for stable releases
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$RELEASE_TAG" != *-beta.* ]]; then
+            node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const manifest = JSON.parse(readFileSync("dist/release-manifest.json", "utf8"));
+              const macArchitectures = new Map((manifest.macOS?.architectures ?? []).map((item) => [item.arch, item]));
+              const signedAndNotarized = ["x64", "arm64"].every((arch) => {
+                const item = macArchitectures.get(arch);
+                return item?.signed === true && item?.notarized === true;
+              });
+              if (manifest.windows?.signed !== true || manifest.macOS?.signed !== true ||
+                  manifest.macOS?.notarized !== true || !signedAndNotarized) {
+                throw new Error("Stable publication requires signed Windows packages and signed, notarized Intel and Apple silicon Mac packages.");
+              }
+            '
+          fi
+      - name: Mark the manifest for publication
+        if: ${{ steps.verify.outputs.manifest_state == 'draft' }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          PUBLISHED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          node scripts/mark-release-published.mjs dist/release-manifest.json "$PUBLISHED_AT"
+      - name: Replace the draft manifest and verify it again
+        if: ${{ steps.verify.outputs.release_state == 'draft' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" dist/release-manifest.json --clobber
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release.json
+          node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$RELEASE_TAG" draft published
+      - name: Publish the approved GitHub Release
+        if: ${{ steps.verify.outputs.release_state == 'draft' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          if [[ "$RELEASE_TAG" == *-beta.* ]]; then
+            PRE_RELEASE=true
+            MAKE_LATEST=false
+          else
+            PRE_RELEASE=false
+            MAKE_LATEST=true
+          fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease="$PRE_RELEASE" -F make_latest="$MAKE_LATEST" >/dev/null
+      - name: Verify published release and summarize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release-published.json
+          node scripts/verify-staged-release.mjs dist/github-release-published.json dist/release-manifest.json "$RELEASE_TAG" published published
+          {
+            echo "## GitHub Release published"
+            echo
+            echo "- Tag: \`$RELEASE_TAG\`"
+            echo "- URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .html_url)"
+            echo "- Published at: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .published_at)"
+            echo "- Prerelease: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .prerelease)"
+            echo "- All assets were revalidated after publication."
+          } >> "$GITHUB_STEP_SUMMARY"

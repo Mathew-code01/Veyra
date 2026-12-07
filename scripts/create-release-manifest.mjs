@@ -44,10 +44,6 @@ if (minimumSupportedVersion !== null) {
 if (!parseVersion(version)) {
   throw new Error(`Unsupported release version: ${version}. Version components must be safe integers.`);
 }
-const publishedAt = process.env.GITHUB_RELEASE_PUBLISHED_AT ?? null;
-if (publishedAt !== null && (!Number.isFinite(Date.parse(publishedAt)) || !publishedAt.endsWith("Z"))) {
-  throw new Error("GITHUB_RELEASE_PUBLISHED_AT must be a UTC ISO-8601 timestamp.");
-}
 const assets = [];
 const files = await readdir(directory);
 
@@ -195,8 +191,8 @@ const manifest = {
   version,
   channel,
   tag,
-  publicationStatus: "published",
-  publishedAt,
+  publicationStatus: "draft",
+  publishedAt: null,
   ...(minimumSupportedVersion ? { minimumSupportedVersion } : {}),
   releaseUrl: `https://github.com/${owner}/releases/tag/${tag}`,
   releaseNotes: `https://github.com/${owner}/releases/tag/${tag}`,
@@ -219,6 +215,7 @@ const readinessLines = [
   `- Product: VEYRA`,
   `- Version: \`${version}\``,
   `- Channel: \`${manifest.channel}\``,
+  `- Publication status: draft (manual approval required)`,
   `- Verified artifacts: ${assets.length}`,
   `- Differential blockmaps detected: ${blockmaps.length}`,
   `- macOS signed: ${manifest.macOS.signed}`,

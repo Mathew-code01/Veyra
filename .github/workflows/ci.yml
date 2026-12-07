@@ -85,7 +85,6 @@ jobs:
       - run: npm ci
       - run: npm run veyra:secret:check
       - run: npm audit --audit-level=high
-        continue-on-error: true
 
   build-windows:
     name: Build Windows (NSIS + Portable)

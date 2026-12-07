@@ -33,8 +33,10 @@ if (
   manifest.channel !== (manifest.version.includes("-beta.") ? "beta" : "stable") ||
   (manifest.minimumSupportedVersion !== undefined &&
     (!parseVersion(manifest.minimumSupportedVersion) || compareVersions(manifest.minimumSupportedVersion, manifest.version) > 0)) ||
-  manifest.publicationStatus !== "published" ||
-  !(manifest.publishedAt === null || (typeof manifest.publishedAt === "string" && Number.isFinite(Date.parse(manifest.publishedAt)))) ||
+  !["draft", "published"].includes(manifest.publicationStatus) ||
+  (manifest.publicationStatus === "draft" && manifest.publishedAt !== null) ||
+  (manifest.publicationStatus === "published" &&
+    (typeof manifest.publishedAt !== "string" || !Number.isFinite(Date.parse(manifest.publishedAt)))) ||
   !manifest.windows || typeof manifest.windows.signed !== "boolean"
 ) {
   throw new Error("Release manifest publication metadata is invalid.");

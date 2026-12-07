@@ -37,6 +37,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run veyra:secret:check
+      - run: npm audit --audit-level=high
       - run: npm test
       - run: npm run test:release
 
@@ -166,7 +167,8 @@ jobs:
             dist/*.yml
           if-no-files-found: error
 
-  publish:
+  stage-draft:
+    name: Stage draft release (not public)
     runs-on: ubuntu-latest
     needs: [build-windows, build-macos, build-linux]
     permissions:
@@ -240,56 +242,17 @@ jobs:
             dist/release-manifest.json
             dist/RELEASE_READINESS.md
             dist/RELEASE_NOTES.md
-      - name: Verify draft assets and publish the release
+      - name: Verify staged draft assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > dist/github-release.json
-          node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            const release = JSON.parse(readFileSync("dist/github-release.json", "utf8"));
-            const manifest = JSON.parse(readFileSync("dist/release-manifest.json", "utf8"));
-            const prerelease = manifest.channel === "beta";
-            if (release.tag_name !== manifest.tag || release.draft !== true || release.prerelease !== prerelease) {
-              throw new Error("The staged GitHub Release has an unexpected tag, draft, or prerelease state.");
-            }
-            const assets = new Map(release.assets.map((asset) => [asset.name, asset.browser_download_url]));
-            const metadataChannel = prerelease ? "beta" : "latest";
-            const required = [
-              ...manifest.assets.map((asset) => asset.name),
-              `${metadataChannel}.yml`,
-              `${metadataChannel}-mac.yml`,
-              `${metadataChannel}-linux.yml`,
-              "SHA256SUMS.txt",
-              "release-manifest.json",
-              "RELEASE_READINESS.md",
-              "RELEASE_NOTES.md",
-            ];
-            for (const name of required) {
-              if (!assets.has(name)) throw new Error(`Draft GitHub Release is missing ${name}.`);
-            }
-            for (const asset of manifest.assets) {
-              if (assets.get(asset.name) !== asset.url) throw new Error(`Release URL mismatch for ${asset.name}.`);
-            }
-          '
-          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)
-          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then
-            PRE_RELEASE=true
-            MAKE_LATEST=false
-          else
-            PRE_RELEASE=false
-            MAKE_LATEST=true
-          fi
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            -F draft=false -F prerelease="$PRE_RELEASE" -F make_latest="$MAKE_LATEST" >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > dist/github-release-published.json
-          node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            const release = JSON.parse(readFileSync("dist/github-release-published.json", "utf8"));
-            if (release.draft !== false || !release.published_at) {
-              throw new Error("GitHub did not confirm the release publication.");
-            }
-            const summary = process.env.GITHUB_STEP_SUMMARY;
-            const fs = await import("node:fs");
-            fs.appendFileSync(summary, `\n## GitHub Release published\n\n- Tag: \`${release.tag_name}\`\n- URL: ${release.html_url}\n- Published at: ${release.published_at}\n- Prerelease: ${release.prerelease}\n`);
-          '
+          node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$GITHUB_REF_NAME" draft
+          {
+            echo "## Draft release staged — not public"
+            echo
+            echo "- Tag: \`$GITHUB_REF_NAME\`"
+            echo "- Release URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .html_url)"
+            echo "- All packages, checksums, and updater metadata were verified against the draft assets."
+            echo "- This workflow did not publish the release. Use the separate manual approval workflow only after founder approval."
+          } >> "$GITHUB_STEP_SUMMARY"
