@@ -11,7 +11,7 @@ import {
   ChevronDown,
   EyeOff,
   Maximize2,
-  MicOff,
+  Mic,
   Minus,
   Pause,
   Pin,
@@ -20,6 +20,8 @@ import {
   Square,
   X,
 } from "lucide-react";
+
+import brandMark from "@/assets/veyra-mark.svg";
 
 interface RuntimeGuidance {
   readonly questionText?: string;
@@ -319,7 +321,7 @@ export function CopilotOverlay() {
         style={{ WebkitAppRegion: "drag" } as CSSProperties}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <img src="/veyra-mark.svg" alt="" className="h-6 w-6 shrink-0" />
+          <img src={brandMark} alt="" className="h-6 w-6 shrink-0" />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold tracking-[0.01em]">
               VEYRA
@@ -335,17 +337,25 @@ export function CopilotOverlay() {
         >
           <span
             className="inline-flex h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium text-[#6B7694]"
-            aria-label="Microphone off"
+            title="Audio capture is controlled from the main VEYRA workspace."
           >
-            <MicOff className="h-3 w-3" />
-            Mic off
+            <Mic className="h-3 w-3" />
+            In-app
           </span>
           <span
-            className="hidden h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium text-[#6B7694] min-[380px]:inline-flex"
-            aria-label="Screen capture off"
+            className="hidden h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium capitalize text-[#6B7694] min-[380px]:inline-flex"
+            aria-label={`Session ${sessionStatus}`}
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-[#6B7694]" />
-            Screen off
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                sessionStatus === "active"
+                  ? "bg-[#1F8A5B]"
+                  : sessionStatus === "paused"
+                    ? "bg-[#B77900]"
+                    : "bg-[#6B7694]"
+              }`}
+            />
+            {sessionStatus}
           </span>
           <button
             type="button"
@@ -374,7 +384,7 @@ export function CopilotOverlay() {
             className="grid h-7 w-7 place-items-center rounded-full border border-[#E4E7F0] bg-white/80 text-[#3B4766] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0]"
             aria-label="Hide overlay"
             title="Hide overlay"
-            onClick={() => void window.veyra.overlay.hide()}
+            onClick={() => void window.veyra?.overlay?.hide?.()}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -392,8 +402,8 @@ export function CopilotOverlay() {
               Type a question when you need help
             </p>
             <p className="mt-0.5 text-[10px] leading-4 text-[#3B4766]">
-              Microphone and screen capture are off in this overlay. Live
-              transcription is not connected.
+              This window does not capture audio or screen. Type a question below, or control capture from
+              the main workspace.
             </p>
           </div>
         </div>
@@ -627,7 +637,7 @@ export function CopilotOverlay() {
           <button
             type="button"
             className="grid h-[34px] w-[34px] place-items-center rounded-full border border-[#E4E7F0] bg-white/75 text-[#3B4766] transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0]"
-            onClick={() => void window.veyra.overlay.hide()}
+            onClick={() => void window.veyra?.overlay?.hide?.()}
             aria-label="Hide overlay"
             title="Hide overlay"
           >

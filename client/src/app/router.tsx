@@ -22,6 +22,8 @@ import { Onboarding } from "@/pages/Onboarding/Onboarding";
 import { Assessments } from "@/pages/Assessments/Assessments";
 import { useEffect, useState } from "react";
 
+import brandMark from "@/assets/veyra-mark.svg";
+
 function EntryGate() {
   const [destination, setDestination] = useState<"checking" | "onboarding" | "app">("checking");
   useEffect(() => {
@@ -58,7 +60,17 @@ function EntryGate() {
     void check();
     return () => { active = false; window.removeEventListener("veyra:setup-complete", complete); };
   }, []);
-  if (destination === "checking") return <div className="grid min-h-screen place-items-center bg-[#f8f8fc] text-sm text-slate-500">Checking your VEYRA account…</div>;
+  if (destination === "checking") return (
+    <div className="grid min-h-screen place-items-center bg-background text-ink-soft">
+      <div className="flex flex-col items-center gap-4">
+        <img src={brandMark} alt="" className="h-10 w-10 animate-pulse motion-reduce:animate-none" />
+        <div className="text-center">
+          <p className="text-sm font-medium text-ink">Opening your workspace</p>
+          <p className="mt-1 text-xs text-ink-faint">Checking your VEYRA account and local setup…</p>
+        </div>
+      </div>
+    </div>
+  );
   return destination === "app" ? <AppShell><Dashboard /></AppShell> : <Onboarding />;
 }
 

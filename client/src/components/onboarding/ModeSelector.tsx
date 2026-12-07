@@ -34,7 +34,7 @@ const DETAILS: Record<OnboardingMode, ModeDetail> = {
     summary: "Connect providers you choose, with keys stored on this device.",
     points: [
       "Add keys later in Settings — no key is requested here.",
-      "Keys are encrypted with OS-backed storage and never returned to the interface; only a masked hint is shown.",
+      "Keys use OS-backed storage and are never returned to the interface; only a masked hint is shown.",
       "Verification is a health check only; external requests still require the app's processing policy.",
     ],
   },
@@ -58,10 +58,14 @@ interface ModeSelectorProps {
 }
 
 export function ModeSelector({ selected, onChange, disabled = false }: ModeSelectorProps) {
+  const atLimit = selected.length >= 2;
+
   const toggle = (mode: OnboardingMode) => {
     if (disabled) return;
+    const isSelected = selected.includes(mode);
+    if (!isSelected && atLimit) return;
     onChange(
-      selected.includes(mode)
+      isSelected
         ? selected.filter((item) => item !== mode)
         : ONBOARDING_MODES.filter((item) => item === mode || selected.includes(item)),
     );
@@ -74,33 +78,43 @@ export function ModeSelector({ selected, onChange, disabled = false }: ModeSelec
           const detail = DETAILS[id];
           const Icon = detail.icon;
           const active = selected.includes(id);
+          const blocked = !active && atLimit;
           return (
             <button
               key={id}
               type="button"
               aria-pressed={active}
-              disabled={disabled}
+              aria-disabled={disabled || blocked}
+              disabled={disabled || blocked}
               onClick={() => toggle(id)}
-              className={`relative flex h-full flex-col rounded-xl border bg-white/80 p-4 text-left shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)] backdrop-blur-xl transition-colors focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+              className={`relative flex h-full flex-col rounded-xl border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
                 active
-                  ? "border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-200"
-                  : "border-slate-200 hover:border-indigo-200 hover:bg-indigo-50/30"
-              } disabled:pointer-events-none disabled:opacity-60`}
+                  ? "border-brand-line bg-brand-soft/80 ring-1 ring-brand-line"
+                  : "border-line bg-surface hover:border-brand-line hover:bg-brand-soft/30"
+              } disabled:cursor-not-allowed disabled:opacity-60`}
             >
               <div className="flex items-start justify-between gap-2">
-                <span className={`grid h-9 w-9 place-items-center rounded-xl ${active ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                <span
+                  className={`grid h-9 w-9 place-items-center rounded-xl ${
+                    active ? "bg-brand text-white" : "bg-muted text-ink-soft"
+                  }`}
+                >
                   <Icon size={18} />
                 </span>
-                <span className={`grid h-5 w-5 place-items-center rounded-full border ${active ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300"}`}>
+                <span
+                  className={`grid h-5 w-5 place-items-center rounded-full border ${
+                    active ? "border-brand bg-brand text-white" : "border-line-strong"
+                  }`}
+                >
                   {active && <Check size={12} />}
                 </span>
               </div>
-              <h2 className="mt-3 text-sm font-semibold text-slate-900">{detail.title}</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-600">{detail.summary}</p>
-              <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
+              <h2 className="mt-3 text-sm font-semibold text-ink">{detail.title}</h2>
+              <p className="mt-1 text-xs leading-5 text-ink-soft">{detail.summary}</p>
+              <ul className="mt-3 space-y-1.5 border-t border-line pt-3">
                 {detail.points.map((point) => (
-                  <li key={point} className="flex gap-1.5 text-[11px] leading-4 text-slate-500">
-                    <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
+                  <li key={point} className="flex gap-1.5 text-[11px] leading-4 text-ink-faint">
+                    <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-brand/70" />
                     <span>{point}</span>
                   </li>
                 ))}
@@ -109,9 +123,17 @@ export function ModeSelector({ selected, onChange, disabled = false }: ModeSelec
           );
         })}
       </div>
-      <p className="rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">
-        An active subscription is standalone. Without one, choose up to two of Cloud, BYOK and Local. VEYRA Platform validates every mode change made on the Account page; this wizard only stores a local preference.
-      </p>
+      <div className="rounded-lg border border-line bg-surface-soft p-3 text-xs leading-5 text-ink-soft">
+        <p>
+          Choose one or two paths. An active subscription is standalone and is managed on the Account page;
+          this wizard only stores a local preference.
+        </p>
+        <p className={`mt-1.5 font-medium ${selected.length === 0 ? "text-warning" : "text-brand-strong"}`}>
+          {selected.length === 0
+            ? "Select at least one way to run AI assistance."
+            : `${selected.length} of 2 selected${atLimit ? " — deselect one to switch." : "."}`}
+        </p>
+      </div>
     </div>
   );
 }

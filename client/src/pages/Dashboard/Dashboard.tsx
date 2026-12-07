@@ -1,10 +1,25 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Cpu, History, Mic, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  CircleAlert,
+  Cpu,
+  History,
+  KeyRound,
+  Mic,
+  ShieldCheck,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
 import { Link } from "react-router-dom";
-import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+
+import { PageContainer } from "@/components/layout/PageContainer";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { PageContainer } from "@/components/layout/PageContainer";
+import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+
+import brandMark from "@/assets/veyra-mark.svg";
 
 type ProviderStatus = {
   executionMode: string;
@@ -13,7 +28,7 @@ type ProviderStatus = {
 
 type DashboardSession = {
   id: string;
-  title?: string;
+  title?: string | null;
   targetRole?: string;
   status?: string;
   questionsAnswered?: number;
@@ -21,144 +36,484 @@ type DashboardSession = {
   domain?: string;
 };
 
+type HardwareStatus = {
+  localRuntimeReady: boolean;
+  runtimeNames: readonly string[];
+};
+
+interface Loaded<T> {
+  readonly state: "loading" | "ready" | "unavailable" | "error";
+  readonly data?: T;
+  readonly error?: string;
+}
+
+function unavailable<T>(message: string): Loaded<T> {
+  return { state: "unavailable", error: message };
+}
+
+function sessionStatus(status?: string): { label: string; variant: "success" | "warning" | "info" | "default" } {
+  switch (status) {
+    case "completed":
+      return { label: "Completed", variant: "success" };
+    case "active":
+      return { label: "In progress", variant: "info" };
+    case "paused":
+      return { label: "Paused", variant: "warning" };
+    default:
+      return { label: status ? status.replace(/_/g, " ") : "Saved", variant: "default" };
+  }
+}
+
 export function Dashboard() {
-  const [recent, setRecent] = useState<readonly DashboardSession[]>([]);
-  const [provider, setProvider] = useState<ProviderStatus>();
-  const [providerError, setProviderError] = useState<string>();
-  const [hardware, setHardware] = useState<{ localRuntimeReady: boolean; runtimeNames: readonly string[] }>();
-  const [hardwareError, setHardwareError] = useState<string>();
-  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [sessions, setSessions] = useState<Loaded<readonly DashboardSession[]>>({ state: "loading" });
+  const [providers, setProviders] = useState<Loaded<ProviderStatus>>({ state: "loading" });
+  const [hardware, setHardware] = useState<Loaded<HardwareStatus>>({ state: "loading" });
+  const [account, setAccount] = useState<Loaded<{ authenticated: boolean; email?: string }>>({ state: "loading" });
 
   useEffect(() => {
     let cancelled = false;
+
     void (async () => {
-      const practice = window.veyra?.practice;
-      if (practice?.listSessions) {
-        try {
-          const result = await practice.listSessions({});
-          if (!cancelled && result.success) setRecent((result.data ?? []).slice(0, 5));
-        } catch {
-          // The session panel keeps its unavailable state when IPC fails.
-        } finally {
-          if (!cancelled) setSessionsLoaded(true);
-        }
-      } else {
-        setSessionsLoaded(true);
+      if (!window.veyra?.practice?.listSessions) {
+        if (!cancelled) setSessions(unavailable("Practice history is available in the desktop app."));
+        return;
       }
-
-      const providers = window.veyra?.providers;
-      if (providers?.getStatus) {
-        try {
-          const result = await providers.getStatus();
-          if (!result.success || !result.data) throw new Error(result.error?.message);
-          if (!cancelled) setProvider(result.data);
-        } catch (error) {
-          if (!cancelled) setProviderError(error instanceof Error ? error.message : "Provider status is unavailable.");
+      try {
+        const result = await window.veyra.practice.listSessions({});
+        if (!result.success) {
+          throw new Error(result.error?.message ?? "Session history could not be loaded.");
         }
-      } else if (!cancelled) {
-        setProviderError("Open VEYRA Desktop to load provider status.");
-      }
-
-      const hardwareApi = window.veyra?.hardware;
-      if (hardwareApi?.getAssessment) {
-        try {
-          const result = await hardwareApi.getAssessment();
-          if (!cancelled) setHardware({ localRuntimeReady: result.localRuntimeReady, runtimeNames: result.runtimeNames });
-        } catch (error) {
-          if (!cancelled) setHardwareError(error instanceof Error ? error.message : "Hardware assessment is unavailable.");
+        if (!cancelled) setSessions({ state: "ready", data: (result.data ?? []).slice(0, 5) });
+      } catch (error) {
+        if (!cancelled) {
+          setSessions({
+            state: "error",
+            error: error instanceof Error ? error.message : "Session history could not be loaded.",
+          });
         }
-      } else if (!cancelled) {
-        setHardwareError("Hardware assessment requires VEYRA Desktop.");
       }
     })();
-    return () => { cancelled = true; };
+
+    void (async () => {
+      if (!window.veyra?.providers?.getStatus) {
+        if (!cancelled) setProviders(unavailable("Provider status is available in the desktop app."));
+        return;
+      }
+      try {
+        const result = await window.veyra.providers.getStatus();
+        if (!result.success || !result.data) {
+          throw new Error(result.error?.message ?? "Provider status is unavailable.");
+        }
+        if (!cancelled) setProviders({ state: "ready", data: result.data });
+      } catch (error) {
+        if (!cancelled) {
+          setProviders({
+            state: "error",
+            error: error instanceof Error ? error.message : "Provider status is unavailable.",
+          });
+        }
+      }
+    })();
+
+    void (async () => {
+      if (!window.veyra?.hardware?.getAssessment) {
+        if (!cancelled) setHardware(unavailable("Local hardware assessment requires the desktop app."));
+        return;
+      }
+      try {
+        const result = await window.veyra.hardware.getAssessment();
+        if (!cancelled) {
+          setHardware({
+            state: "ready",
+            data: { localRuntimeReady: result.localRuntimeReady, runtimeNames: result.runtimeNames },
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setHardware({
+            state: "error",
+            error: error instanceof Error ? error.message : "Hardware assessment is unavailable.",
+          });
+        }
+      }
+    })();
+
+    void (async () => {
+      if (!window.veyra?.platform?.getState) {
+        if (!cancelled) setAccount(unavailable("Account status requires the desktop app."));
+        return;
+      }
+      try {
+        const result = await window.veyra.platform.getState();
+        if (!cancelled) {
+          setAccount({
+            state: "ready",
+            data: { authenticated: result.authenticated, email: result.user?.email ?? undefined },
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setAccount({
+            state: "error",
+            error: error instanceof Error ? error.message : "Account status is unavailable.",
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const configuredProviders = provider?.providers.filter((item) => item.configured).length;
-  const providerCount = provider?.providers.length;
+  const sessionList = sessions.data ?? [];
+  const latest = sessionList.find((session) => session.status === "paused") ?? sessionList[0];
+  const configuredProviders = providers.data?.providers.filter((provider) => provider.configured).length ?? 0;
+  const providerCount = providers.data?.providers.length ?? 0;
+  const signedIn = account.data?.authenticated ?? false;
+  const localReady = hardware.data?.localRuntimeReady ?? false;
 
   return (
-    <PageContainer>
-      <header className="dashboard-hero relative mb-6 overflow-hidden rounded-[20px] bg-[#292638] px-6 py-7 text-white sm:px-8 sm:py-9">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border border-white/[0.08] sm:right-[15%]" />
-        <div aria-hidden="true" className="pointer-events-none absolute -right-2 -top-14 h-52 w-52 rounded-full border border-white/[0.08] sm:right-[19%]" />
-        <div className="relative z-10 max-w-xl">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#c6bff0]">Your interview workspace</p>
-          <h1 className="mt-3 text-[28px] font-semibold leading-tight tracking-[-0.04em] sm:text-[34px]">Prepare with a clearer head.</h1>
-          <p className="mt-2 max-w-md text-sm leading-6 text-white/65">Build your stories, rehearse your answers, and keep your interview context close at hand.</p>
+    <PageContainer className="space-y-6 py-6 sm:py-7">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Dashboard"
+        description="Your preparation, live context and recent sessions in one place."
+        actions={
+          <>
+            <Link to="/live">
+              <Button variant="outline">
+                <Mic size={15} /> Live copilot
+              </Button>
+            </Link>
+            <Link to="/interview/setup">
+              <Button>
+                <Sparkles size={15} /> Start practice
+              </Button>
+            </Link>
+          </>
+        }
+      />
+
+      <section className="relative overflow-hidden rounded-[20px] bg-[#26243a] px-6 py-7 text-white sm:px-8 sm:py-8">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="absolute -right-24 -top-32 h-80 w-80 rounded-full border border-white/[0.08]" />
+          <div className="absolute -right-6 -top-16 h-56 w-56 rounded-full border border-white/[0.08]" />
+          <div className="absolute bottom-[-120px] left-1/3 h-64 w-64 rounded-full bg-brand/25 blur-3xl" />
+        </div>
+        <img
+          src={brandMark}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute right-6 top-6 hidden h-20 w-20 opacity-90 sm:block lg:right-10 lg:h-24 lg:w-24"
+        />
+        <div className="relative max-w-2xl">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#c6bff0]">
+            {signedIn ? "Account connected" : "Local-first workspace"}
+          </p>
+          <h2 className="mt-3 text-[26px] font-semibold leading-tight tracking-[-0.04em] sm:text-[32px]">
+            Prepare with a clearer head.
+          </h2>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-white/65">
+            Build the context your copilot can rely on, rehearse out loud, and keep every suggestion tied to
+            evidence you can verify.
+          </p>
           <div className="mt-6 flex flex-wrap gap-2.5">
-            <Link to="/interview/setup"><Button className="bg-white text-[#292638] hover:bg-[#eeeaf9]">Start a practice <ArrowRight size={15} /></Button></Link>
-            <Link to="/live" className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-white/20 px-4 text-sm font-medium text-white transition hover:bg-white/10"><Mic size={14} /> Open Live Copilot</Link>
+            <Link to="/interview/setup">
+              <Button className="bg-white text-[#26243a] hover:bg-[#efeafb]">
+                Start a practice <ArrowRight size={15} />
+              </Button>
+            </Link>
+            {latest ? (
+              <Link
+                to={`/history/${encodeURIComponent(latest.id)}`}
+                className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-white/20 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
+              >
+                <History size={14} /> Continue latest
+              </Link>
+            ) : (
+              <Link
+                to="/preparation"
+                className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-white/20 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
+              >
+                <Sparkles size={14} /> Build your context
+              </Link>
+            )}
           </div>
         </div>
-        <div className="relative mt-7 hidden h-24 max-w-[370px] sm:block lg:absolute lg:bottom-0 lg:right-8 lg:mt-0 lg:h-32">
-          <div className="absolute bottom-0 right-0 h-[90px] w-[240px] rotate-[-5deg] rounded-t-[14px] border border-white/15 bg-white/[0.07] p-3 shadow-2xl backdrop-blur-sm">
-            <div className="flex items-center gap-2"><span className="h-5 w-5 rounded-md bg-[#8172d6]"/><span className="h-1.5 w-20 rounded bg-white/70"/><span className="ml-auto h-1.5 w-8 rounded bg-white/20"/></div>
-            <div className="mt-3 h-1.5 w-[82%] rounded bg-white/20"/><div className="mt-2 h-1.5 w-[61%] rounded bg-white/10"/>
-          </div>
-          <div className="absolute bottom-4 right-[150px] h-[74px] w-[190px] rotate-[4deg] rounded-t-[12px] border border-white/15 bg-[#39354a] p-3 shadow-xl">
-            <div className="flex items-center gap-2 text-[9px] text-white/65"><span className="h-1.5 w-1.5 rounded-full bg-[#8cc9ad]"/>Practice session</div>
-            <div className="mt-3 h-1.5 w-[75%] rounded bg-white/25"/><div className="mt-2 h-1.5 w-[48%] rounded bg-white/15"/>
-          </div>
-        </div>
-      </header>
-
-      <section aria-label="Workspace status" className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatusCard icon={Sparkles} label="Execution mode" value={provider?.executionMode ?? (providerError ? "Unavailable" : "Loading…")} detail="Current AI preference" />
-        <StatusCard icon={ShieldCheck} label="Configured providers" value={provider ? `${configuredProviders} of ${providerCount}` : providerError ? "Unavailable" : "Loading…"} detail={providerError ?? "Credentials remain in secure desktop storage."} />
-        <StatusCard icon={Cpu} label="Local runtime" value={hardware ? hardware.localRuntimeReady ? "Ready" : "Not ready" : hardwareError ? "Unavailable" : "Checking…"} detail={hardware ? hardware.runtimeNames.length ? hardware.runtimeNames.join(", ") : "No available runtime reported." : hardwareError ?? "Checking this device…"} />
-        <StatusCard icon={Mic} label="Capture" value="User controlled" detail="Microphone and screen capture start only when you enable a feature." />
       </section>
 
-      <section aria-label="Get started" className="mb-6 grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
-        <Card>
-          <CardHeader className="gap-3">
-            <div className="flex items-center gap-2 text-brand-strong"><Mic size={17} /><h2 className="text-base font-semibold text-foreground">Live Copilot</h2></div>
-            <p className="text-sm leading-5 text-ink-muted">Review readiness before you choose to start capture. Microphone and screen access stay off until enabled.</p>
-            <div className="flex flex-wrap gap-2"><Badge variant="default">User controlled</Badge><Badge variant="info">Pre-flight available</Badge></div>
-            <Link to="/preparation" className="pt-1"><Button variant="secondary">Open pre-flight <ArrowRight size={14} /></Button></Link>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="gap-3">
-            <div className="flex items-center gap-2 text-brand-strong"><Sparkles size={17} /><h2 className="text-base font-semibold text-foreground">Practice Studio</h2></div>
-            <p className="text-sm leading-5 text-ink-muted">Set up a practice session, choose its format, and review feedback after you finish.</p>
-            <div className="flex flex-wrap gap-2"><Badge variant="default">Text and voice options depend on setup</Badge></div>
-            <Link to="/interview/setup" className="pt-1"><Button variant="outline">Set up practice <ArrowRight size={14} /></Button></Link>
-          </CardHeader>
-        </Card>
+      <section aria-label="Workspace status" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatusTile
+          icon={Sparkles}
+          label="Execution mode"
+          value={providers.state === "ready" ? providers.data?.executionMode ?? "Not set" : statusValue(providers)}
+          detail={providers.state === "error" ? providers.error : "Your current AI preference"}
+        />
+        <StatusTile
+          icon={KeyRound}
+          label="AI providers"
+          value={
+            providers.state === "ready"
+              ? `${configuredProviders} of ${providerCount} configured`
+              : statusValue(providers)
+          }
+          detail={providers.state === "error" ? providers.error : "Keys stay in OS-backed storage"}
+        />
+        <StatusTile
+          icon={Cpu}
+          label="Local runtime"
+          value={
+            hardware.state === "ready"
+              ? localReady
+                ? "Ready"
+                : "Not ready"
+              : statusValue(hardware)
+          }
+          detail={
+            hardware.state === "ready"
+              ? hardware.data?.runtimeNames.length
+                ? hardware.data.runtimeNames.join(", ")
+                : "No runtime reported."
+              : hardware.state === "error"
+                ? hardware.error
+                : "Checking this device…"
+          }
+        />
+        <StatusTile
+          icon={ShieldCheck}
+          label="Capture"
+          value="User controlled"
+          detail="Microphone and screen stay off until you start them."
+        />
       </section>
 
-      <Card className="border-[#e8e6ef] shadow-[0_8px_30px_-24px_rgba(34,29,57,.25)]">
-        <CardHeader className="flex-row items-center justify-between">
-          <div className="flex items-center gap-2 text-brand-strong"><History size={17} /><h2 className="text-base font-semibold text-foreground">Recent sessions</h2></div>
-          <Link to="/history" className="text-xs font-medium text-brand-strong hover:underline">View history</Link>
-        </CardHeader>
-        <CardContent>
-          {!sessionsLoaded ? <p role="status" className="py-3 text-sm text-ink-subtle">Loading session history…</p> : recent.length === 0 ? (
-            <p className="py-3 text-sm text-ink-subtle">No practice sessions are available for this profile yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] border-collapse text-left text-sm">
-                <thead><tr className="border-b border-border text-xs font-medium text-ink-subtle"><th className="py-2 pr-4">Session</th><th className="py-2 pr-4">Type</th><th className="py-2 pr-4">Progress</th><th className="py-2 text-right"> </th></tr></thead>
-                <tbody>{recent.map((session) => <tr key={session.id} className="border-b border-border last:border-0">
-                  <td className="max-w-[260px] truncate py-3 pr-4 font-medium text-foreground">{session.title ?? session.targetRole ?? "Practice session"}</td>
-                  <td className="py-3 pr-4 text-ink-muted">{session.domain ?? "Practice"}</td>
-                  <td className="py-3 pr-4 text-ink-muted">{session.status ?? "Saved"}{typeof session.questionsAnswered === "number" ? ` · ${session.questionsAnswered}/${session.questionCount ?? "?"}` : ""}</td>
-                  <td className="py-3 text-right"><Link to={`/history/${encodeURIComponent(session.id)}`} className="text-xs font-medium text-brand-strong hover:underline">Review</Link></td>
-                </tr>)}</tbody>
-              </table>
+      <div className="grid items-start gap-4 lg:grid-cols-[1.35fr_1fr]">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <History size={17} className="text-brand-strong" />
+              <h2 className="text-base font-semibold text-ink">Recent sessions</h2>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <Link to="/history" className="text-xs font-medium text-brand-strong hover:underline">
+              View all history
+            </Link>
+          </CardHeader>
+          <CardContent className="pt-1">
+            {sessions.state === "loading" ? (
+              <p role="status" className="py-8 text-center text-sm text-ink-faint">
+                Loading your sessions…
+              </p>
+            ) : sessions.state !== "ready" ? (
+              <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center">
+                <p className="text-sm font-medium text-ink">Session history is unavailable</p>
+                <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-ink-faint">
+                  {sessions.error ?? "Open VEYRA Desktop to load your practice history."}
+                </p>
+              </div>
+            ) : sessionList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center">
+                <p className="text-sm font-medium text-ink">No practice sessions yet</p>
+                <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-ink-faint">
+                  Set up your first practice session to start building a history of answers and feedback.
+                </p>
+                <Link to="/interview/setup" className="mt-4 inline-block">
+                  <Button size="sm" variant="secondary">
+                    Set up practice <ArrowRight size={14} />
+                  </Button>
+                </Link>
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {sessionList.map((session) => {
+                  const status = sessionStatus(session.status);
+                  const total = session.questionCount ?? 0;
+                  const answered = session.questionsAnswered ?? 0;
+                  const percent = total > 0 ? Math.min(100, Math.round((answered / total) * 100)) : 0;
+                  return (
+                    <li key={session.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-1 last:pb-1">
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-brand-soft text-brand-strong">
+                        <Mic size={16} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-medium text-ink">
+                            {session.title || session.targetRole || "Practice session"}
+                          </p>
+                          <Badge variant={status.variant}>{status.label}</Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-ink-faint">
+                          {session.domain ?? "Practice"}
+                          {total > 0 ? ` · ${answered} of ${total} questions` : ""}
+                        </p>
+                        {total > 0 && (
+                          <div className="mt-2 h-1 w-full max-w-[220px] overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-brand/70"
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <Link
+                        to={`/history/${encodeURIComponent(session.id)}`}
+                        className="text-xs font-medium text-brand-strong hover:underline"
+                      >
+                        Review
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={17} className="text-brand-strong" />
+                <h2 className="text-base font-semibold text-ink">Workspace readiness</h2>
+              </div>
+              <p className="text-xs leading-5 text-ink-faint">
+                Signals from this device. Nothing here starts capture or sends your data elsewhere.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3 pt-1">
+              <ReadinessRow
+                icon={UserRound}
+                label="Account"
+                detail={signedIn ? account.data?.email ?? "Signed in" : "Running locally without an account"}
+                ready={signedIn}
+                to="/account"
+                action={signedIn ? "Manage" : "Sign in"}
+              />
+              <ReadinessRow
+                icon={KeyRound}
+                label="AI provider"
+                detail={
+                  providers.state === "ready"
+                    ? configuredProviders > 0
+                      ? `${configuredProviders} provider${configuredProviders === 1 ? "" : "s"} configured`
+                      : "No provider key stored yet"
+                    : statusValue(providers)
+                }
+                ready={configuredProviders > 0}
+                to="/settings?section=ai"
+                action="Configure"
+              />
+              <ReadinessRow
+                icon={Cpu}
+                label="Local runtime"
+                detail={
+                  hardware.state === "ready"
+                    ? localReady
+                      ? hardware.data?.runtimeNames.join(", ") || "Available"
+                      : "Not available on this device"
+                    : statusValue(hardware)
+                }
+                ready={localReady}
+                to="/ai-setup"
+                action="Review"
+              />
+              <ReadinessRow
+                icon={ShieldCheck}
+                label="Capture permissions"
+                detail="Checked only when you start a feature"
+                ready
+                to="/settings?section=privacy"
+                action="Review"
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="border-brand-line bg-surface-tint">
+            <CardContent className="flex gap-3 p-4">
+              <ShieldCheck size={17} className="mt-0.5 shrink-0 text-brand-strong" />
+              <div>
+                <p className="text-sm font-semibold text-ink">Private by default</p>
+                <p className="mt-1 text-xs leading-5 text-ink-soft">
+                  Guidance is grounded in the context you add. Evidence stays labelled with its source, and
+                  assumptions are called out instead of being presented as fact.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
     </PageContainer>
   );
 }
 
-function StatusCard({ icon: Icon, label, value, detail }: { icon: typeof Sparkles; label: string; value: string; detail: string }) {
-  return <Card><CardContent className="flex min-h-[112px] gap-3 p-4">
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-brand-strong"><Icon size={17} /></span>
-    <div className="min-w-0"><p className="text-xs text-ink-subtle">{label}</p><p className="mt-1 truncate text-base font-semibold text-foreground">{value}</p><p className="mt-1 line-clamp-2 text-xs leading-4 text-ink-subtle">{detail}</p></div>
-  </CardContent></Card>;
+function statusValue(loaded: { state: string; error?: string }): string {
+  if (loaded.state === "loading") return "Loading…";
+  if (loaded.state === "error") return "Unavailable";
+  if (loaded.state === "unavailable") return "Desktop only";
+  return "—";
+}
+
+function StatusTile({
+  icon: Icon,
+  label,
+  value,
+  detail,
+}: {
+  icon: typeof Sparkles;
+  label: string;
+  value: string;
+  detail?: string;
+}) {
+  return (
+    <Card>
+      <CardContent className="flex min-h-[108px] gap-3 p-4">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-brand-strong">
+          <Icon size={17} />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-ink-faint">{label}</p>
+          <p className="mt-1 truncate text-[15px] font-semibold capitalize text-ink">{value}</p>
+          <p className="mt-1 line-clamp-2 text-xs leading-4 text-ink-faint">{detail}</p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ReadinessRow({
+  icon: Icon,
+  label,
+  detail,
+  ready,
+  to,
+  action,
+}: {
+  icon: typeof UserRound;
+  label: string;
+  detail: string;
+  ready: boolean;
+  to: string;
+  action: string;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-soft px-3 py-2.5">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-surface text-ink-soft">
+        <Icon size={15} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <p className="text-xs font-semibold text-ink">{label}</p>
+          {ready ? (
+            <CheckCircle2 size={12} className="text-success" aria-label="Ready" />
+          ) : (
+            <CircleAlert size={12} className="text-warning" aria-label="Needs attention" />
+          )}
+        </div>
+        <p className="truncate text-[11px] text-ink-faint">{detail}</p>
+      </div>
+      <Link to={to} className="shrink-0 text-[11px] font-medium text-brand-strong hover:underline">
+        {action}
+      </Link>
+    </div>
+  );
 }

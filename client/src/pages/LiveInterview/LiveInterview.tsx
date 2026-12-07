@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { useSearchParams, Link } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronRight,
   EyeOff,
   Layers,
   Mic,
@@ -15,526 +16,806 @@ import {
   Sparkles,
   Square,
   Sliders,
+  Timer,
 } from "lucide-react";
+
 import { PageContainer } from "@/components/layout/PageContainer";
-import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+
+interface GuidanceEvidence {
+  readonly id: string;
+  readonly source: string;
+  readonly text: string;
+  readonly verified?: boolean;
+}
+
+interface GuidancePayload {
+  readonly questionText?: string;
+  readonly domain?: { readonly primaryDomain?: string };
+  readonly understanding?: { readonly coreIntent?: string };
+  readonly guidance?: {
+    readonly headline?: string;
+    readonly talkingPoints?: readonly string[];
+    readonly structure?: readonly string[];
+    readonly cautions?: readonly string[];
+  };
+  readonly evidence?: readonly GuidanceEvidence[];
+  readonly provenance?: {
+    readonly factsGrounded?: boolean;
+    readonly candidateEvidenceIds?: readonly string[];
+    readonly memoryIds?: readonly string[];
+    readonly assumptions?: readonly string[];
+  };
+  readonly followUps?: readonly { readonly questionText?: string }[];
+  readonly ai?: { readonly executed?: boolean; readonly unavailableReason?: string };
+}
+
+interface RuntimeState {
+  readonly status?: string;
+  readonly mode?: string;
+  readonly lastGuidance?: GuidancePayload;
+}
+
+interface TranscriptEntry {
+  readonly id: string;
+  readonly text: string;
+  readonly source: "typed" | "voice_transcript" | "screen_context";
+  readonly at: number;
+  readonly guidance: GuidancePayload;
+}
+
+type SessionStatus = "idle" | "active" | "paused" | "completed" | "error";
+
+function statusPresentation(status: SessionStatus): {
+  label: string;
+  dot: string;
+  pill: string;
+} {
+  switch (status) {
+    case "active":
+      return {
+        label: "Live",
+        dot: "bg-success animate-pulse",
+        pill: "border-[#cfe9dc] bg-success-surface text-success",
+      };
+    case "paused":
+      return {
+        label: "Paused",
+        dot: "bg-warning",
+        pill: "border-[#f0dfb4] bg-warning-surface text-warning",
+      };
+    case "completed":
+      return {
+        label: "Completed",
+        dot: "bg-ink-faint",
+        pill: "border-line bg-surface-soft text-ink-soft",
+      };
+    case "error":
+      return {
+        label: "Unavailable",
+        dot: "bg-danger",
+        pill: "border-[#f2d3d3] bg-danger-surface text-danger",
+      };
+    default:
+      return {
+        label: "Not started",
+        dot: "bg-ink-faint",
+        pill: "border-line bg-surface-soft text-ink-soft",
+      };
+  }
+}
+
+function formatTime(value: number): string {
+  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export function LiveInterview() {
   const [params] = useSearchParams();
-  const sessionIdParam = params.get("sessionId") ?? "";
-  const [sessionId, setSessionId] = useState(sessionIdParam);
-  const [runtimeState, setRuntimeState] = useState<any>();
+  const initialSessionId = params.get("sessionId") ?? "";
+
+  const [sessionId, setSessionId] = useState(initialSessionId);
+  const [runtimeState, setRuntimeState] = useState<RuntimeState>();
+  const [entries, setEntries] = useState<readonly TranscriptEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string>();
   const [input, setInput] = useState("");
-  const [last, setLast] = useState<any>();
-  const [audioStatus, setAudioStatus] = useState<string>(
-    "Off — user action required before microphone capture starts"
-  );
-  const [audioActive, setAudioActive] = useState(false);
-  const [captureStatus, setCaptureStatus] = useState<string>(
-    "Off — user action required before screen sources are enumerated"
-  );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  const runtime = (window as any).veyra?.runtime;
-  const audio = (window as any).veyra?.audio;
-  const captureApi = (window as any).veyra?.capture;
+  const [audioActive, setAudioActive] = useState(false);
+  const [audioSessionId, setAudioSessionId] = useState<string>();
+  const [audioStatus, setAudioStatus] = useState(
+    "Off. Microphone capture starts only when you press Start microphone.",
+  );
+  const captureStatus =
+    "Screen context is not connected in this build. When it is available, selecting a source will be a separate, explicit step.";
 
-  const refresh = async (id: string) => {
-    if (!runtime || !id) return;
-    const st = await runtime.getState({ sessionId: id });
-    if (st?.success) setRuntimeState(st.data);
-  };
+  const requestCounter = useRef(0);
+
+  const runtime = window.veyra?.runtime;
+  const audio = window.veyra?.audio;
+
+  const sessionStatus = useMemo<SessionStatus>(() => {
+    if (!runtime) return "error";
+    if (!sessionId) return "idle";
+    const value = runtimeState?.status;
+    if (value === "active" || value === "paused" || value === "completed") return value;
+    if (value === "error") return "error";
+    return "idle";
+  }, [runtime, sessionId, runtimeState?.status]);
+
+  const canAnalyze = Boolean(sessionId) && sessionStatus === "active" && !busy;
+  const selectedEntry = entries.find((entry) => entry.id === selectedId) ?? entries[0];
+  const guidance = selectedEntry?.guidance ?? runtimeState?.lastGuidance;
 
   useEffect(() => {
-    if (sessionId) void refresh(sessionId).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId]);
+    if (!initialSessionId) return;
+    let active = true;
+    void (async () => {
+      try {
+        if (!runtime?.getState) return;
+        const result = await runtime.getState({ sessionId: initialSessionId });
+        if (!active || !result.success || !result.data) return;
+        const state = result.data as RuntimeState;
+        setRuntimeState(state);
+        if (state.lastGuidance) {
+          const entry: TranscriptEntry = {
+            id: `state-${initialSessionId}`,
+            text: state.lastGuidance.questionText ?? "Restored question",
+            source: "typed",
+            at: Date.now(),
+            guidance: state.lastGuidance,
+          };
+          setEntries([entry]);
+          setSelectedId(entry.id);
+        }
+      } catch {
+        // The page still offers a fresh session if restoration fails.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialSessionId, runtime]);
 
-  const createLive = async () => {
+  const refresh = async (id: string) => {
+    if (!runtime?.getState || !id) return;
+    const result = await runtime.getState({ sessionId: id });
+    if (result?.success) setRuntimeState(result.data as RuntimeState);
+  };
+
+  const createSession = async () => {
     setBusy(true);
     setError(undefined);
     try {
-      if (!runtime) throw new Error("Runtime API unavailable.");
+      if (!runtime) throw new Error("The interview runtime is available in VEYRA Desktop only.");
       const created = await runtime.createSession({
         mode: "live",
         targetRole: "Interview Candidate",
         interviewType: "mixed",
         domain: "general_employment",
       });
-      if (!created?.success || !created?.data?.sessionId) {
-        throw new Error(created?.error?.message ?? "Failed to create live session.");
+      const newSessionId = created?.data?.sessionId;
+      if (!created?.success || typeof newSessionId !== "string") {
+        throw new Error(created?.error?.message ?? "Could not create a live session.");
       }
-      await runtime.startSession({ sessionId: created.data.sessionId });
-      setSessionId(created.data.sessionId);
-      await refresh(created.data.sessionId);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to create live session.");
+      const started = await runtime.startSession({ sessionId: newSessionId });
+      if (!started?.success) {
+        throw new Error(started?.error?.message ?? "The live session could not be started.");
+      }
+      setSessionId(newSessionId);
+      setEntries([]);
+      setSelectedId(undefined);
+      setRuntimeState({ status: started.data?.status ?? "active", mode: "live" });
+      setAudioActive(false);
+      setAudioSessionId(undefined);
+      setAudioStatus("Off. Microphone capture starts only when you press Start microphone.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start a live session.");
+      setSessionStatusError();
     } finally {
       setBusy(false);
     }
   };
 
-  const submitQuestion = async (
-    source: "typed" | "voice_transcript" | "screen_context"
-  ) => {
-    if (!sessionId || !input.trim()) return;
+  const setSessionStatusError = () => setRuntimeState((current) => ({ ...current, status: "error" }));
+
+  const submitQuestion = async (source: TranscriptEntry["source"]) => {
+    const text = input.trim();
+    if (!sessionId || !text || !canAnalyze) return;
+    const requestId = ++requestCounter.current;
     setBusy(true);
     setError(undefined);
     try {
-      const res = await runtime.processQuestion({
+      if (!runtime) throw new Error("The interview runtime is unavailable.");
+      const result = await runtime.processQuestion({
         sessionId,
-        text: input,
+        text,
         source,
         generateAI: false,
       });
-      if (!res?.success) {
-        throw new Error(res?.error?.message ?? "Failed to process question.");
+      if (!result?.success || !result.data) {
+        throw new Error(result?.error?.message ?? "The question could not be analysed.");
       }
-      setLast(res.data);
+      if (requestId !== requestCounter.current) return;
+      const payload = result.data as GuidancePayload;
+      const entry: TranscriptEntry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text,
+        source,
+        at: Date.now(),
+        guidance: payload,
+      };
+      setEntries((current) => [entry, ...current]);
+      setSelectedId(entry.id);
       setInput("");
       await refresh(sessionId);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to process question.");
+    } catch (cause) {
+      if (requestId === requestCounter.current) {
+        setError(cause instanceof Error ? cause.message : "The question could not be analysed.");
+      }
     } finally {
-      setBusy(false);
+      if (requestId === requestCounter.current) setBusy(false);
     }
   };
 
-  const pause = async () => {
-    if (!sessionId) return;
-    await runtime.pauseSession({ sessionId });
-    await refresh(sessionId);
-  };
-
-  const resume = async () => {
-    if (!sessionId) return;
-    await runtime.resumeSession({ sessionId });
-    await refresh(sessionId);
-  };
-
-  const stop = async () => {
-    if (!sessionId) return;
-    await runtime.completeSession({ sessionId });
-    setAudioActive(false);
-    await refresh(sessionId);
+  const changeStatus = async (action: "pause" | "resume" | "stop") => {
+    if (!sessionId || !runtime) return;
+    setError(undefined);
+    try {
+      const operation =
+        action === "pause"
+          ? runtime.pauseSession
+          : action === "resume"
+            ? runtime.resumeSession
+            : runtime.completeSession;
+      const result = await operation({ sessionId });
+      if (!result?.success) {
+        throw new Error(result?.error?.message ?? "The session state could not be updated.");
+      }
+      if (action === "stop" && audioActive) {
+        await stopMicrophone();
+      }
+      await refresh(sessionId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The session state could not be updated.");
+    }
   };
 
   const openOverlay = async () => {
+    setError(undefined);
     try {
       if (!window.veyra?.overlay?.show) {
-        setError("VEYRA Desktop overlay is unavailable in this environment.");
-        return;
+        throw new Error("The floating overlay is available in VEYRA Desktop only.");
       }
-      const result = await window.veyra.overlay.show(
-        sessionId ? { sessionId } : undefined
-      );
+      const result = await window.veyra.overlay.show(sessionId ? { sessionId } : undefined);
       if (!result.success) {
-        throw new Error(result.error?.message ?? "Could not open the overlay.");
+        throw new Error(result.error?.message ?? "The overlay could not be opened.");
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not open the overlay.");
+      setError(cause instanceof Error ? cause.message : "The overlay could not be opened.");
     }
   };
 
-  const startAudio = async () => {
-    if (!sessionId) {
-      setAudioStatus("Create or start a live session first.");
+  const startMicrophone = async () => {
+    if (!audio?.startSession) {
+      setAudioStatus("Audio capture is available in VEYRA Desktop only.");
       return;
     }
-    if (!audio?.startSession) {
-      setAudioStatus("Audio IPC unavailable.");
+    if (!sessionId) {
+      setAudioStatus("Create a live session before starting the microphone.");
       return;
     }
     try {
-      const res = await audio.startSession({ sessionId });
-      if (res?.success) {
+      const result = await audio.startSession({});
+      if (result?.success) {
+        setAudioSessionId(result.data?.session?.sessionId);
         setAudioActive(true);
         setAudioStatus(
-          `Capture session active (${res.data?.sessionId ?? sessionId}). Hardware availability depends on OS permission; no raw audio is exposed to renderer.`
+          "Microphone capture is active. Audio is handled in the main process and is not exposed to this page.",
         );
       } else {
         setAudioActive(false);
-        setAudioStatus(res?.error?.message ?? "Audio capture could not be started.");
+        setAudioStatus(result?.error?.message ?? "Microphone capture could not be started.");
       }
-    } catch (e) {
+    } catch (cause) {
       setAudioActive(false);
-      setAudioStatus(e instanceof Error ? e.message : "Audio capture failed.");
+      setAudioStatus(cause instanceof Error ? cause.message : "Microphone capture failed.");
     }
   };
 
-  const stopAudio = async () => {
-    if (!audio?.stopSession || !sessionId) return;
+  const stopMicrophone = async () => {
+    if (!audio?.stopSession || !audioSessionId) return;
     try {
-      await audio.stopSession({ sessionId });
-      setAudioActive(false);
-      setAudioStatus("Capture stopped by user.");
+      await audio.stopSession({ sessionId: audioSessionId });
+      setAudioStatus("Microphone capture stopped by you.");
     } catch {
+      setAudioStatus("Stop was requested; the final capture state could not be confirmed.");
+    } finally {
       setAudioActive(false);
-      setAudioStatus("Stop requested (status unknown).");
+      setAudioSessionId(undefined);
     }
   };
 
-  const checkCapture = async () => {
-    if (!captureApi?.listSources) {
-      setCaptureStatus("Capture IPC unavailable.");
-      return;
-    }
-    try {
-      const res = await captureApi.listSources({});
-      if (res?.success) {
-        setCaptureStatus(
-          `Sources enumerated: ${(res.data?.sources ?? []).length}. Screen capture stays user-initiated.`
-        );
-      } else {
-        setCaptureStatus(res?.error?.message ?? "Capture sources unavailable.");
-      }
-    } catch (e) {
-      setCaptureStatus(e instanceof Error ? e.message : "Capture unavailable.");
-    }
-  };
 
-  const statusTone =
-    runtimeState?.status === "active"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-      : runtimeState?.status === "paused"
-      ? "border-amber-200 bg-amber-50 text-amber-700"
-      : "border-[#E2E5EF] bg-slate-50 text-[#4E5A7E]";
+  const presentation = statusPresentation(sessionStatus);
 
   return (
-    <PageContainer>
-      {/* Top Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6B4FE0]">
-            Interview workspace
-          </p>
-          <h1 className="mt-1.5 text-[28px] font-bold tracking-tight text-[#182044] sm:text-[32px]">
-            Live Copilot
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[#4E5A7E]">
-            Your private workspace for interview context and grounded guidance. Microphone and screen access stay off until you explicitly start them.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/interview/setup">
-            <Button variant="outline">
-              <Sliders size={14} /> Setup
+    <PageContainer className="space-y-5 py-6 sm:py-7">
+      <PageHeader
+        eyebrow="Interview workspace"
+        title="Live copilot"
+        description="Context and grounded guidance during an interview. Microphone and screen access stay off until you explicitly start them."
+        actions={
+          <>
+            <Link to="/interview/setup">
+              <Button variant="outline">
+                <Sliders size={14} /> Setup
+              </Button>
+            </Link>
+            <Button variant="outline" onClick={() => void openOverlay()}>
+              <Layers size={14} /> Overlay
             </Button>
-          </Link>
-          <Button variant="outline" onClick={() => void openOverlay()}>
-            <Layers size={14} /> Open floating overlay
-          </Button>
-          <Button onClick={() => void createLive()} loading={busy && !sessionId}>
-            <Sparkles size={14} /> New live session
-          </Button>
-        </div>
-      </div>
+            <Button onClick={() => void createSession()} loading={busy && !sessionId} disabled={Boolean(sessionId) && sessionStatus === "active"}>
+              <Sparkles size={14} /> New live session
+            </Button>
+          </>
+        }
+      />
 
       {error && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          className="flex items-start gap-2.5 rounded-xl border border-[#f2d3d3] bg-danger-surface px-4 py-3 text-sm text-danger"
         >
           <AlertCircle size={16} className="mt-0.5 shrink-0" />
-          <span>{error}</span>
+          <span className="flex-1">{error}</span>
+          <button type="button" className="text-xs font-semibold underline" onClick={() => setError(undefined)}>
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Private Overlay Banner */}
-      <section
-        aria-label="Private Overlay information"
-        className="mt-5 flex flex-col gap-3 rounded-2xl border border-[#D6CBFF] bg-[#F5F2FF] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D6CBFF] bg-white text-[#6B4FE0]">
-            <EyeOff size={17} />
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-[#182044]">Private Overlay</h2>
-              <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5638C4] border border-[#D6CBFF]">
-                OS &amp; App Dependent
-              </span>
+      {!sessionId ? (
+        <Card className="overflow-hidden">
+          <div className="grid gap-6 p-6 sm:p-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+            <div>
+              <p className="veyra-eyebrow">Before you begin</p>
+              <h2 className="mt-2 text-xl font-semibold tracking-[-0.02em] text-ink">
+                Start a session when you are ready
+              </h2>
+              <p className="mt-2 max-w-xl text-sm leading-6 text-ink-soft">
+                A live session keeps a transcript of the questions you submit and grounds each answer in the
+                context you have added. Nothing is captured from your microphone or screen until you turn it
+                on below.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-2.5">
+                <Button onClick={() => void createSession()} loading={busy}>
+                  <Sparkles size={15} /> Start live session
+                </Button>
+                <Link to="/preparation">
+                  <Button variant="outline">Prepare context first</Button>
+                </Link>
+              </div>
             </div>
-            <p className="mt-1 max-w-3xl text-xs leading-5 text-[#4E5A7E]">
-              Keep your VEYRA workspace separate from the screen you share, where supported by your operating system and screen-sharing application. Visibility depends on the capture method and conferencing software.
-            </p>
+            <div className="rounded-2xl border border-line bg-surface-soft p-4">
+              <p className="text-xs font-semibold text-ink">What starts with a session</p>
+              <ul className="mt-2.5 space-y-2 text-xs leading-5 text-ink-soft">
+                <li className="flex gap-2">
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" />
+                  A local session record for the questions you submit.
+                </li>
+                <li className="flex gap-2">
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" />
+                  Guidance that cites candidate evidence separately from suggestions.
+                </li>
+                <li className="flex gap-2">
+                  <EyeOff size={14} className="mt-0.5 shrink-0 text-ink-faint" />
+                  No microphone, screen or cloud request until you start it.
+                </li>
+              </ul>
+            </div>
           </div>
-        </div>
-        <Button
-          variant="outline"
-          className="shrink-0 border-[#D6CBFF] bg-white text-[#182044] hover:bg-[#ECE9FB]"
-          onClick={() => void openOverlay()}
-        >
-          Open overlay
-        </Button>
-      </section>
-
-      {/* Main Two-Column Workspace */}
-      <div className="mt-6 grid gap-5 xl:grid-cols-3">
-        {/* Left 2 cols: Session Controls + Question Input + Telemetry */}
-        <div className="space-y-5 xl:col-span-2">
-          <Card className="overflow-hidden border-[#E2E5EF] bg-white shadow-[0_12px_36px_-28px_rgba(24,32,68,0.28)]">
-            <CardHeader className="border-b border-[#E2E5EF] bg-[#F8F9FD] px-5 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-[#182044]">Session workspace</h2>
-                  <p className="mt-0.5 text-xs text-[#8891A9]">
-                    Session ID:{" "}
-                    <span className="font-mono text-[#182044]">
-                      {sessionId || "Not started"}
-                    </span>{" "}
-                    · Mode: <span className="capitalize">{runtimeState?.mode ?? "live"}</span>
-                  </p>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold capitalize ${statusTone}`}
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      runtimeState?.status === "active"
-                        ? "bg-emerald-500 animate-pulse"
-                        : runtimeState?.status === "paused"
-                        ? "bg-amber-500"
-                        : "bg-slate-400"
-                    }`}
-                  />
-                  {runtimeState?.status ?? "Idle"}
-                </span>
+        </Card>
+      ) : (
+        <>
+          <Card>
+            <CardContent className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
+              <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${presentation.pill}`}>
+                <span className={`h-2 w-2 rounded-full ${presentation.dot}`} />
+                {presentation.label}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink">Session workspace</p>
+                <p className="truncate font-mono text-[11px] text-ink-faint">
+                  {sessionId} · mode {runtimeState?.mode ?? "live"}
+                </p>
               </div>
-            </CardHeader>
 
-            <CardContent className="space-y-5 p-5">
-              {/* Session & Capture Controls */}
-              <div className="flex flex-wrap gap-2">
+              <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Button
+                  size="sm"
                   variant={audioActive ? "secondary" : "outline"}
-                  size="sm"
-                  onClick={() => void startAudio()}
-                  disabled={!sessionId}
+                  onClick={() => void (audioActive ? stopMicrophone() : startMicrophone())}
+                  disabled={sessionStatus === "completed"}
                 >
-                  <Mic size={14} /> Start microphone
+                  {audioActive ? <MicOff size={14} /> : <Mic size={14} />}
+                  {audioActive ? "Stop microphone" : "Start microphone"}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void stopAudio()}
-                  disabled={!sessionId || !audioActive}
-                >
-                  <MicOff size={14} /> Stop microphone
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void checkCapture()}
-                  disabled={!sessionId}
-                >
-                  <Monitor size={14} /> List capture sources
-                </Button>
-                <div className="mx-1 hidden h-8 w-px bg-[#E2E5EF] sm:block" />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void pause()}
-                  disabled={!sessionId}
-                >
-                  <Pause size={14} /> Pause
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void resume()}
-                  disabled={!sessionId}
-                >
-                  <Play size={14} /> Resume
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void stop()}
-                  disabled={!sessionId}
-                  className="text-rose-700 hover:bg-rose-50 hover:border-rose-200"
-                >
-                  <Square size={14} /> Stop session
-                </Button>
-              </div>
-
-              {/* Explicit Capture Status Tiles */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#182044]">
-                      <Mic size={14} className={audioActive ? "text-emerald-600" : "text-[#8891A9]"} />
-                      Microphone status
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        audioActive
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-slate-200/70 text-slate-600"
-                      }`}
-                    >
-                      {audioActive ? "Active" : "Off"}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#4E5A7E]">{audioStatus}</p>
-                </div>
-
-                <div className="rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#182044]">
-                      <Monitor size={14} className="text-[#8891A9]" />
-                      Screen context
-                    </span>
-                    <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                      User-triggered
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#4E5A7E]">{captureStatus}</p>
-                </div>
-              </div>
-
-              {/* Question Input */}
-              <div>
-                <label
-                  htmlFor="live-question-input"
-                  className="block text-xs font-semibold uppercase tracking-[0.08em] text-[#4E5A7E]"
-                >
-                  Question or transcript segment
-                </label>
-                <textarea
-                  id="live-question-input"
-                  className="mt-2 min-h-28 w-full rounded-xl border border-[#E2E5EF] bg-white px-3.5 py-2.5 text-sm text-[#182044] placeholder-[#8891A9] shadow-sm transition focus:border-[#6B4FE0] focus:outline-none focus:ring-2 focus:ring-[#ECE9FB]"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Type or paste an interviewer question or transcript segment…"
-                />
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button
-                    onClick={() => void submitQuestion("typed")}
-                    disabled={!sessionId || !input.trim() || busy}
-                  >
-                    <Send size={14} /> Analyze typed question
+                <div aria-hidden="true" className="mx-1 hidden h-7 w-px bg-line sm:block" />
+                {sessionStatus === "paused" ? (
+                  <Button size="sm" variant="outline" onClick={() => void changeStatus("resume")}>
+                    <Play size={14} /> Resume
                   </Button>
+                ) : (
                   <Button
+                    size="sm"
                     variant="outline"
-                    onClick={() => void submitQuestion("voice_transcript")}
-                    disabled={!sessionId || !input.trim() || busy}
+                    onClick={() => void changeStatus("pause")}
+                    disabled={sessionStatus !== "active"}
                   >
-                    Analyze as transcript
+                    <Pause size={14} /> Pause
                   </Button>
-                </div>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void changeStatus("stop")}
+                  disabled={sessionStatus === "completed"}
+                  className="border-[#f2d3d3] text-danger hover:border-[#e9bcbc] hover:bg-danger-surface"
+                >
+                  <Square size={13} /> Stop
+                </Button>
               </div>
             </CardContent>
           </Card>
-        </div>
 
-        {/* Right col: Grounded Guidance & Evidence */}
-        <Card className="border-[#E2E5EF] bg-white shadow-[0_12px_36px_-28px_rgba(24,32,68,0.28)]">
-          <CardHeader className="border-b border-[#E2E5EF] bg-[#F8F9FD] px-5 py-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#182044]">Grounded guidance</h2>
-              <ShieldCheck size={15} className="text-[#6B4FE0]" />
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 p-5 text-sm">
-            {!last ? (
-              <div className="rounded-xl border border-dashed border-[#D5D8E6] bg-[#F8F9FD] p-5 text-center">
-                <p className="text-xs font-semibold text-[#182044]">
-                  No question analysed yet
-                </p>
-                <p className="mt-1.5 text-xs leading-5 text-[#4E5A7E]">
-                  Start a live session and submit a question to see domain detection, suggested talking points, and verified candidate evidence. No candidate facts are fabricated.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-[#D6CBFF] bg-[#F5F2FF] p-3.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B4FE0]">
-                    Detected question
-                  </p>
-                  <p className="mt-1 text-sm font-semibold leading-snug text-[#182044]">
-                    {last.questionText}
-                  </p>
-                  <p className="mt-1.5 text-xs text-[#5638C4]">
-                    {last.domain?.primaryDomain ?? "General"} ·{" "}
-                    {last.understanding?.coreIntent ?? "Structured response"}
-                  </p>
-                </div>
-
-                {Array.isArray(last.guidance?.talkingPoints) &&
-                  last.guidance.talkingPoints.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-[#182044]">
-                        Key talking points
-                      </p>
-                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-5 text-[#4E5A7E]">
-                        {last.guidance.talkingPoints
-                          .slice(0, 6)
-                          .map((t: string, i: number) => (
-                            <li key={i}>{t}</li>
-                          ))}
-                      </ul>
-                    </div>
-                  )}
-
-                {Array.isArray(last.guidance?.structure) &&
-                  last.guidance.structure.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-[#182044]">
-                        Suggested structure
-                      </p>
-                      <p className="mt-1 text-xs leading-5 text-[#4E5A7E]">
-                        {last.guidance.structure.join(" → ")}
-                      </p>
-                    </div>
-                  )}
-
-                <div className="rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3 text-xs">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#182044]">
-                    <CheckCircle2 size={13} className="text-emerald-600" />
-                    <span>Evidence provenance</span>
-                  </div>
-                  <p className="mt-1 text-[#4E5A7E]">
-                    Grounded: {String(last.provenance?.factsGrounded)} · Candidate
-                    evidence: {(last.provenance?.candidateEvidenceIds ?? []).length}{" "}
-                    · Memory: {(last.provenance?.memoryIds ?? []).length}
-                  </p>
-                </div>
-
-                {Array.isArray(last.provenance?.assumptions) &&
-                  last.provenance.assumptions.length > 0 && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                      <span className="font-semibold">Assumptions:</span>{" "}
-                      {last.provenance.assumptions.join(" ")}
-                    </div>
-                  )}
-
-                {Array.isArray(last.followUps) && last.followUps.length > 0 && (
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_430px]">
+            <div className="space-y-4">
+              <Card className="flex min-h-[420px] flex-col">
+                <CardHeader className="flex-row items-center justify-between gap-3 border-b border-line">
                   <div>
-                    <p className="text-xs font-semibold text-[#182044]">
-                      Possible follow-ups
+                    <h2 className="text-sm font-semibold text-ink">Transcript</h2>
+                    <p className="mt-0.5 text-xs text-ink-faint">
+                      {entries.length === 0
+                        ? "Questions you submit appear here in order."
+                        : `${entries.length} question${entries.length === 1 ? "" : "s"} in this session`}
                     </p>
-                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-5 text-[#4E5A7E]">
-                      {last.followUps.slice(0, 3).map((f: any, i: number) => (
-                        <li key={i}>{f.questionText ?? String(f)}</li>
-                      ))}
-                    </ul>
                   </div>
-                )}
+                  {entries.length > 0 && <Badge variant="brand">Typed context</Badge>}
+                </CardHeader>
 
-                {last.ai?.executed === false && last.ai?.unavailableReason && (
-                  <div className="rounded-lg border border-[#E2E5EF] bg-slate-50 p-2.5 text-xs text-[#8891A9]">
-                    AI generation: unavailable ({last.ai.unavailableReason})
+                <CardContent className="min-h-0 flex-1 p-0">
+                  <div className="max-h-[360px] min-h-[220px] overflow-y-auto px-4 py-3">
+                    {entries.length === 0 ? (
+                      <div className="grid h-full min-h-[200px] place-items-center rounded-xl border border-dashed border-line bg-surface-soft px-4 text-center">
+                        <div>
+                          <Timer size={20} className="mx-auto text-ink-faint" />
+                          <p className="mt-2 text-sm font-medium text-ink">Waiting for the first question</p>
+                          <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-ink-faint">
+                            Type or paste a question below. You can also submit a transcript segment once your
+                            transcription source is connected.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <ul className="space-y-2">
+                        {entries.map((entry) => {
+                          const active = selectedEntry?.id === entry.id;
+                          return (
+                            <li key={entry.id}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedId(entry.id)}
+                                className={`w-full rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                                  active
+                                    ? "border-brand-line bg-brand-soft/70"
+                                    : "border-line bg-surface hover:border-line-strong hover:bg-surface-soft"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-ink-faint">
+                                    {entry.source === "voice_transcript"
+                                      ? "Transcript"
+                                      : entry.source === "screen_context"
+                                        ? "Screen context"
+                                        : "Typed"}
+                                  </span>
+                                  <span className="text-[10px] tabular-nums text-ink-faint">
+                                    {formatTime(entry.at)}
+                                  </span>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-sm font-medium leading-5 text-ink">
+                                  {entry.text}
+                                </p>
+                                <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-brand-strong">
+                                  View guidance <ChevronRight size={12} />
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="border-t border-line p-4">
+                    <label htmlFor="live-question-input" className="veyra-label">
+                      Question or transcript segment
+                    </label>
+                    <textarea
+                      id="live-question-input"
+                      className="veyra-input mt-2 min-h-[96px] resize-y px-3.5 py-2.5"
+                      value={input}
+                      onChange={(event) => setInput(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                          event.preventDefault();
+                          void submitQuestion("typed");
+                        }
+                      }}
+                      placeholder={
+                        sessionStatus === "active"
+                          ? "Type or paste what the interviewer asked…"
+                          : sessionStatus === "paused"
+                            ? "Resume the session to analyse another question."
+                            : "This session has ended."
+                      }
+                      disabled={sessionStatus !== "active" || busy}
+                    />
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <Button onClick={() => void submitQuestion("typed")} disabled={!canAnalyze || !input.trim()}>
+                        <Send size={14} /> Analyze question
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => void submitQuestion("voice_transcript")}
+                        disabled={!canAnalyze || !input.trim()}
+                      >
+                        Analyze as transcript
+                      </Button>
+                      <span className="ml-auto hidden text-[11px] text-ink-faint sm:block">
+                        Ctrl / ⌘ + Enter to analyse
+                      </span>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <CaptureTile
+                  active={audioActive}
+                  icon={Mic}
+                  title="Microphone"
+                  badge={audioActive ? "Active" : "Off"}
+                  detail={audioStatus}
+                />
+                <CaptureTile
+                  active={false}
+                  icon={Monitor}
+                  title="Screen context"
+                  badge="Not connected"
+                  detail={captureStatus}
+                />
+              </div>
+            </div>
+
+            <Card className="min-h-[420px]">
+              <CardHeader className="flex-row items-center justify-between gap-3 border-b border-line">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={16} className="text-brand-strong" />
+                  <h2 className="text-sm font-semibold text-ink">Grounded guidance</h2>
+                </div>
+                {guidance?.provenance?.factsGrounded !== undefined && (
+                  <Badge variant={guidance.provenance.factsGrounded ? "success" : "warning"}>
+                    {guidance.provenance.factsGrounded ? "Grounded" : "Check sources"}
+                  </Badge>
+                )}
+              </CardHeader>
+              <CardContent className="max-h-[640px] overflow-y-auto p-4">
+                {!guidance ? (
+                  <div className="rounded-xl border border-dashed border-line bg-surface-soft p-5 text-center">
+                    <Sparkles size={18} className="mx-auto text-ink-faint" />
+                    <p className="mt-2 text-sm font-medium text-ink">No question analysed yet</p>
+                    <p className="mt-1.5 text-xs leading-5 text-ink-faint">
+                      Submit a question to see the detected domain, suggested structure and the evidence that
+                      supports each point. Candidate facts are never invented.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4 text-sm">
+                    <div className="rounded-xl border border-brand-line bg-brand-soft/60 p-3.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-strong">
+                        Detected question
+                      </p>
+                      <p className="mt-1 font-semibold leading-snug text-ink">{guidance.questionText}</p>
+                      <p className="mt-1.5 text-xs text-brand-strong">
+                        {guidance.domain?.primaryDomain ?? "General"} ·{" "}
+                        {guidance.understanding?.coreIntent ?? "Structured response"}
+                      </p>
+                    </div>
+
+                    {guidance.guidance?.headline && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-faint">
+                          Direction
+                        </p>
+                        <p className="mt-1 text-sm font-medium leading-6 text-ink">{guidance.guidance.headline}</p>
+                      </div>
+                    )}
+
+                    {guidance.guidance?.structure && guidance.guidance.structure.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-faint">
+                          Suggested structure
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {guidance.guidance.structure.map((step, index) => (
+                            <span key={`${step}-${index}`} className="inline-flex items-center gap-1.5">
+                              {index > 0 && <ChevronRight size={12} className="text-ink-faint" />}
+                              <span className="rounded-md border border-line bg-surface-soft px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+                                {step}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {guidance.guidance?.talkingPoints && guidance.guidance.talkingPoints.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-faint">
+                          Talking points
+                        </p>
+                        <ul className="mt-1.5 space-y-1.5">
+                          {guidance.guidance.talkingPoints.slice(0, 6).map((point, index) => (
+                            <li key={`${point}-${index}`} className="flex gap-2 text-xs leading-5 text-ink-soft">
+                              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-brand" />
+                              <span>{point}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {guidance.evidence && guidance.evidence.length > 0 && (
+                      <div className="rounded-xl border border-line bg-surface-soft p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-faint">
+                          Candidate evidence
+                        </p>
+                        <ul className="mt-1.5 space-y-2">
+                          {guidance.evidence.slice(0, 5).map((item) => (
+                            <li key={item.id} className="text-xs leading-5 text-ink-soft">
+                              <span className={item.verified ? "font-semibold text-success" : "font-semibold text-brand-strong"}>
+                                {item.source}
+                                {item.verified ? " · confirmed" : " · suggested"}:
+                              </span>{" "}
+                              {item.text}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-line p-3 text-xs">
+                      <div className="flex items-center gap-1.5 font-semibold text-ink">
+                        <CheckCircle2 size={13} className="text-success" />
+                        Evidence provenance
+                      </div>
+                      <p className="mt-1 text-ink-soft">
+                        Grounded: {guidance.provenance?.factsGrounded ? "yes" : "no"} · Evidence:{" "}
+                        {guidance.provenance?.candidateEvidenceIds?.length ?? guidance.evidence?.length ?? 0} ·
+                        Memory: {guidance.provenance?.memoryIds?.length ?? 0}
+                      </p>
+                    </div>
+
+                    {guidance.provenance?.assumptions && guidance.provenance.assumptions.length > 0 && (
+                      <div className="rounded-xl border border-[#f0dfb4] bg-warning-surface p-3 text-xs leading-5 text-warning">
+                        <p className="font-semibold">Assumptions to verify</p>
+                        <ul className="mt-1 list-disc space-y-1 pl-4">
+                          {guidance.provenance.assumptions.map((assumption) => (
+                            <li key={assumption}>{assumption}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {guidance.guidance?.cautions && guidance.guidance.cautions.length > 0 && (
+                      <div className="rounded-xl border border-[#f0dfb4] bg-warning-surface p-3 text-xs leading-5 text-warning">
+                        <p className="font-semibold">Keep in mind</p>
+                        <ul className="mt-1 list-disc space-y-1 pl-4">
+                          {guidance.guidance.cautions.slice(0, 3).map((caution) => (
+                            <li key={caution}>{caution}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {guidance.followUps && guidance.followUps.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-faint">
+                          Possible follow-up
+                        </p>
+                        <ul className="mt-1.5 space-y-1 text-xs leading-5 text-ink-soft">
+                          {guidance.followUps.slice(0, 3).map((followUp, index) => (
+                            <li key={`${followUp.questionText}-${index}`}>{followUp.questionText}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {guidance.ai?.executed === false && guidance.ai.unavailableReason && (
+                      <p className="rounded-lg border border-line bg-surface-soft p-2.5 text-[11px] text-ink-faint">
+                        AI generation is unavailable: {guidance.ai.unavailableReason}
+                      </p>
+                    )}
                   </div>
                 )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <section
+            aria-label="Private overlay information"
+            className="flex flex-col gap-3 rounded-2xl border border-brand-line bg-surface-tint px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-line bg-surface text-brand-strong">
+                <EyeOff size={17} />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-ink">Private overlay</h2>
+                  <Badge variant="brand">OS and app dependent</Badge>
+                </div>
+                <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-soft">
+                  Keep the workspace separate from the screen you share where your operating system and
+                  conferencing app support it. Visibility depends on the capture method, so test it before a
+                  real interview.
+                </p>
               </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+            </div>
+            <Button variant="outline" className="shrink-0 bg-surface" onClick={() => void openOverlay()}>
+              <Layers size={14} /> Open overlay
+            </Button>
+          </section>
+        </>
+      )}
     </PageContainer>
+  );
+}
+
+function CaptureTile({
+  active,
+  icon: Icon,
+  title,
+  badge,
+  detail,
+}: {
+  active: boolean;
+  icon: typeof Mic;
+  title: string;
+  badge: string;
+  detail: string;
+}) {
+  return (
+    <div className="rounded-xl border border-line bg-surface-soft p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Icon size={14} className={active ? "text-success" : "text-ink-faint"} />
+          {title}
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+            active ? "bg-success-surface text-success" : "bg-muted text-ink-soft"
+          }`}
+        >
+          {badge}
+        </span>
+      </div>
+      <p className="mt-1.5 text-xs leading-5 text-ink-soft">{detail}</p>
+    </div>
   );
 }
