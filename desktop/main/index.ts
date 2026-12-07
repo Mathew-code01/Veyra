@@ -24,18 +24,6 @@ function registerIPC(): void {
 
   ipcRegistered = true;
 
-  ipcMain.handle(IPC_CHANNELS.APP_GET_VERSION, () => {
-    return app.getVersion();
-  });
-
-  ipcMain.handle(IPC_CHANNELS.APP_GET_PLATFORM, () => {
-    return process.platform;
-  });
-
-  ipcMain.handle(IPC_CHANNELS.APP_GET_ENVIRONMENT, () => {
-    return isDevelopment ? "development" : "production";
-  });
-
   ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE, () => {
     const window = getMainWindow();
 
