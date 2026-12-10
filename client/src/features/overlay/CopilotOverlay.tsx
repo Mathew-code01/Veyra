@@ -313,7 +313,7 @@ export function CopilotOverlay() {
 
   return (
     <main
-      className="flex h-screen min-h-0 flex-col overflow-hidden rounded-[18px] border border-white/80 p-3 text-[#0F1B3D] shadow-[0_12px_40px_rgba(15,27,61,0.20)] backdrop-blur-[24px] sm:p-3"
+      className="veyra-overlay-enter flex h-screen min-h-0 flex-col overflow-hidden rounded-[18px] border border-white/80 p-3 text-[#0F1B3D] shadow-[0_12px_40px_rgba(15,27,61,0.20)] backdrop-blur-[24px] sm:p-3"
       style={{ backgroundColor: "rgba(255, 255, 255, 0.80)" }}
     >
       <header
@@ -419,8 +419,9 @@ export function CopilotOverlay() {
 
         {guidance && (
           <article
+            key={`${guidance.questionText}-${guidance.guidance?.headline ?? ""}`}
             aria-live="polite"
-            className="shrink-0 space-y-2 rounded-xl border border-[#E4E7F0] bg-white/85 p-3 text-xs text-[#3B4766]"
+            className="veyra-stage-switch shrink-0 space-y-2 rounded-xl border border-[#E4E7F0] bg-white/85 p-3 text-xs text-[#3B4766]"
           >
             <div className="text-sm font-semibold text-[#0F1B3D]">
               {guidance.questionText}

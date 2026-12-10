@@ -672,7 +672,7 @@ export function QuestionPractice() {
                   </div>
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#EAE4FF]">
                     <div
-                      className="h-full rounded-full bg-[#6B4FE0] transition-[width]"
+                      className="veyra-progress-fill h-full rounded-full bg-[#6B4FE0]"
                       style={{ width: `${progress}%` }}
                     />
                   </div>
@@ -709,7 +709,10 @@ export function QuestionPractice() {
               <CardContent className="space-y-4 pt-5">
                 {currentQuestion ? (
                   <>
-                    <div className="rounded-xl border border-[#D6CBFF] bg-[#F5F2FF] p-4 sm:p-5">
+                    <div
+                      key={currentQuestion.id ?? currentQuestion.text}
+                      className="veyra-stage-switch rounded-xl border border-[#D6CBFF] bg-[#F5F2FF] p-4 sm:p-5"
+                    >
                       <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#5638C4]">
                         Take a moment to think
                       </p>

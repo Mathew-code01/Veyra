@@ -7,33 +7,47 @@
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
 
-  --color-background: #F4F5F8;
-  --color-foreground: #282733;
+  /* One light, neutral canvas with a single restrained brand accent. */
+  --color-background: #f5f6fa;
+  --color-canvas: #f5f6fa;
+  --color-foreground: #262738;
 
-  --color-card: #FFFFFF;
-  --color-card-foreground: #282733;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f9fc;
+  --color-surface-tint: #f2f0fb;
+  --color-card: #ffffff;
+  --color-card-foreground: #262738;
 
-  --color-muted: #EEF0F6;
-  --color-muted-foreground: #6B7694;
+  --color-muted: #eef0f6;
+  --color-muted-foreground: #6b7694;
 
-  --color-border: #E8E8ED;
+  --color-line: #e6e8f0;
+  --color-line-strong: #d9dde9;
+  --color-border: #e6e8f0;
 
-  --color-primary: #6352c8;
+  --color-ink: #262738;
+  --color-ink-soft: #5b6178;
+  --color-ink-faint: #838a9e;
+
+  --color-primary: #5b4fc0;
   --color-primary-foreground: #ffffff;
+  --color-brand: #5b4fc0;
+  --color-brand-strong: #4a3ea6;
+  --color-brand-soft: #f0eefc;
+  --color-brand-muted: #dcd6f5;
+  --color-brand-line: #ded9f5;
 
-  --color-success: #1F8A5B;
-  --color-success-surface: #E6F5EE;
-  --color-warning: #9A6200;
-  --color-warning-surface: #FFF4DC;
-  --color-danger: #C23B3B;
-  --color-danger-surface: #FDECEC;
-  --color-info: #2B6CB0;
-  --color-info-surface: #E8F1FB;
-  --color-brand-soft: #F0EDFF;
-  --color-brand-muted: #DCD6FF;
-  --color-brand-strong: #5748B8;
-  --color-ink-muted: #555563;
-  --color-ink-subtle: #7E7E89;
+  --color-success: #1f8a5b;
+  --color-success-surface: #e8f5ee;
+  --color-warning: #946000;
+  --color-warning-surface: #fff5de;
+  --color-danger: #be4242;
+  --color-danger-surface: #fdeeee;
+  --color-info: #2b6cb0;
+  --color-info-surface: #eaf2fb;
+
+  --radius-control: 10px;
+  --radius-panel: 16px;
 }
 
 :root {
@@ -50,10 +64,7 @@
   --veyra-sidebar-width: 224px;
   --veyra-sidebar-compact-width: 68px;
   --veyra-titlebar-height: 40px;
-  --veyra-header-height: 56px;
-}
-
-:root {
+  --veyra-header-height: 60px;
   color-scheme: light;
 }
 
@@ -70,7 +81,9 @@ body,
   margin: 0;
 }
 
-html { background: var(--color-background); }
+html {
+  background: var(--color-background);
+}
 
 body {
   min-height: 100vh;
@@ -83,16 +96,8 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-#root { isolation: isolate; }
-
-.app-theme-light main,
-.app-theme-light [data-page-container] {
-  animation: workspace-arrive 320ms cubic-bezier(.2,.75,.25,1) both;
-}
-
-@keyframes workspace-arrive {
-  from { opacity: .01; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
+#root {
+  isolation: isolate;
 }
 
 button,
@@ -110,11 +115,13 @@ button:disabled {
   cursor: not-allowed;
 }
 
-::selection { background: #EAE4FF; }
+::selection {
+  background: #e6e1fb;
+}
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track {
@@ -122,34 +129,229 @@ button:disabled {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d5d9e4;
+  background: #d6d9e5;
   border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: #b9bfd0;
+  background-clip: padding-box;
 }
-:focus-visible { outline: 2px solid #5145cd; outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 
-/* Light-first workspace surfaces. The standalone Electron overlay keeps its own dark glass theme. */
-.app-theme-light :is(h1,h2,h3,h4,h5,h6,p,span,div,label).text-white { color: #111827; }
-.app-theme-light .dashboard-hero.text-white { color: #ffffff; }
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Shared, deliberately quiet desktop surfaces. */
+.veyra-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  box-shadow:
+    0 1px 2px rgba(28, 30, 54, 0.03),
+    0 14px 34px -30px rgba(28, 30, 54, 0.35);
+}
+
+.veyra-panel-soft {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+}
+
+.veyra-panel-tint {
+  background: var(--color-surface-tint);
+  border: 1px solid var(--color-brand-line);
+  border-radius: 14px;
+}
+
+.veyra-eyebrow {
+  color: var(--color-brand-strong);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.veyra-title {
+  color: var(--color-ink);
+  font-size: 28px;
+  font-weight: 640;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.veyra-subtitle {
+  color: var(--color-ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.veyra-input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.veyra-input::placeholder {
+  color: #949aab;
+}
+
+.veyra-input:focus-visible {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px rgba(91, 79, 192, 0.14);
+  outline: none;
+}
+
+.veyra-input:disabled {
+  background: var(--color-surface-soft);
+  color: var(--color-ink-faint);
+}
+
+.veyra-label {
+  display: block;
+  color: var(--color-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.veyra-segment {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-soft);
+}
+
+.veyra-segment button {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--color-ink-soft);
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.veyra-segment button[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-brand-strong);
+  box-shadow: 0 1px 3px rgba(28, 30, 54, 0.08);
+}
+
+.veyra-divider {
+  height: 1px;
+  background: var(--color-line);
+}
+
+/* Legacy compatibility for dark utility classes still used in a few panes. */
+.app-theme-light main,
+.app-theme-light [data-page-container] {
+  animation: workspace-arrive 260ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+@keyframes workspace-arrive {
+  from {
+    opacity: 0.01;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes veyra-stage-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.veyra-view-enter {
+  animation: workspace-arrive 200ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+.veyra-tab-panel {
+  animation: veyra-stage-in 180ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+.veyra-stage-switch {
+  animation: veyra-stage-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.veyra-progress-fill {
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-theme-light :is(h1, h2, h3, h4, h5, h6, p, span, div, label).text-white {
+  color: var(--color-ink);
+}
 .app-theme-light .text-zinc-50,
-.app-theme-light .text-zinc-100 { color: #1f2937; }
-.app-theme-light .text-zinc-200 { color: #334155; }
-.app-theme-light .text-zinc-300 { color: #475569; }
-.app-theme-light .text-zinc-400 { color: #647084; }
-.app-theme-light .text-zinc-500 { color: #788397; }
+.app-theme-light .text-zinc-100 {
+  color: #1f2937;
+}
+.app-theme-light .text-zinc-200 {
+  color: #334155;
+}
+.app-theme-light .text-zinc-300 {
+  color: #475569;
+}
+.app-theme-light .text-zinc-400 {
+  color: #647084;
+}
+.app-theme-light .text-zinc-500 {
+  color: #788397;
+}
 .app-theme-light [class~="bg-black/10"],
 .app-theme-light [class~="bg-black/20"],
-.app-theme-light [class~="bg-black/30"] { background-color: #f8f9fc; }
+.app-theme-light [class~="bg-black/30"] {
+  background-color: #f8f9fc;
+}
 .app-theme-light [class~="border-white/10"],
-.app-theme-light [class~="border-white/15"] { border-color: #e2e6ef; }
+.app-theme-light [class~="border-white/15"] {
+  border-color: #e2e6ef;
+}
 .app-theme-light input,
 .app-theme-light textarea,
-.app-theme-light select { color: #111827; background-color: #ffffff; border-color: #d6dbe6; }
+.app-theme-light select {
+  color: #262738;
+  background-color: #ffffff;
+  border-color: #d9dde9;
+}
 .app-theme-light input::placeholder,
-.app-theme-light textarea::placeholder { color: #8993a5; }
+.app-theme-light textarea::placeholder {
+  color: #949aab;
+}
 .app-theme-light [class~="hover:bg-white/5"]:hover,
-.app-theme-light [class~="hover:bg-white/10"]:hover { background-color: #f1f3f8; }
+.app-theme-light [class~="hover:bg-white/10"]:hover {
+  background-color: #f1f3f8;
+}

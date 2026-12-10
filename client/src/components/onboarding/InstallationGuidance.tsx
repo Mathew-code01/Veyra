@@ -61,7 +61,7 @@ export function InstallationGuidance({ compact = false }: InstallationGuidancePr
 
       {!compact && (
         <p className="mt-2">
-          This build targets Windows (x64 NSIS installer and portable EXE), macOS (x64 and arm64 DMG/ZIP) and Linux (x64 AppImage/DEB), as defined by the project's Electron Builder configuration.
+          This build targets Windows (x64 NSIS installer and portable EXE), macOS (x64 and arm64 DMG/ZIP) and Linux (x64 AppImage, DEB, RPM, and tar.gz), as defined by the project's Electron Builder configuration.
         </p>
       )}
       <p className="mt-2 flex gap-1.5">

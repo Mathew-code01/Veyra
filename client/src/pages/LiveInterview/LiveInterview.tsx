@@ -424,7 +424,7 @@ export function LiveInterview() {
           <Card>
             <CardContent className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
               <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${presentation.pill}`}>
-                <span className={`h-2 w-2 rounded-full ${presentation.dot}`} />
+                <span className={`h-2 w-2 rounded-full ${presentation.dot} ${sessionStatus === "active" ? "veyra-status-live" : ""}`} />
                 {presentation.label}
               </span>
               <div className="min-w-0">
@@ -625,7 +625,10 @@ export function LiveInterview() {
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-4 text-sm">
+                  <div
+                    key={`${guidance.questionText}-${guidance.guidance?.headline ?? ""}`}
+                    className="veyra-stage-switch space-y-4 text-sm"
+                  >
                     <div className="rounded-xl border border-brand-line bg-brand-soft/60 p-3.5">
                       <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-strong">
                         Detected question
@@ -806,6 +809,14 @@ function CaptureTile({
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
           <Icon size={14} className={active ? "text-success" : "text-ink-faint"} />
           {title}
+          {active && (
+            <span className="veyra-audio-bars" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+          )}
         </span>
         <span
           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${

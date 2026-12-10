@@ -453,7 +453,7 @@ export function Settings() {
           </div>
         </nav>
 
-        <section aria-label="Settings content" className="min-w-0">
+        <section key={section} aria-label="Settings content" className="veyra-tab-panel min-w-0">
           {section === "ai" && <AiProviderSettings />}
           {section === "updates" && <UpdatesSettings />}
         </section>
