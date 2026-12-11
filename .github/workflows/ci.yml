@@ -110,11 +110,28 @@ jobs:
           $signed = $executables.Count -gt 0 -and @($executables | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }).Count -eq 0
           @{ signed = $signed } | ConvertTo-Json -Compress | Set-Content dist/windows-signing.json -Encoding utf8
           Write-Host "Windows executables signed: $signed"
+      - name: Create portable Windows ZIP
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $source = Join-Path (Get-Location) 'dist\win-unpacked'
+          $target = Join-Path (Get-Location) "dist\Veyra-Windows-Portable-$version-x64.zip"
+          if (-not (Test-Path $source -PathType Container)) {
+            throw "electron-builder did not produce dist\win-unpacked."
+          }
+          if (-not (Get-ChildItem $source -Filter 'Veyra.exe' -File)) {
+            throw "The portable application folder does not contain Veyra.exe."
+          }
+          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $target -CompressionLevel Optimal
+          if ((Get-Item $target).Length -le 0) {
+            throw "The portable Windows ZIP is empty."
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: veyra-windows-${{ github.sha }}
           path: |
             dist/*.exe
+            dist/*.zip
             dist/*.blockmap
             dist/*.yml
             dist/windows-signing.json
@@ -232,6 +249,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Normalize Early Access updater metadata
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "$VERSION" == *-beta.* ]]; then
+            for suffix in "" "-mac" "-linux"; do
+              if [[ -f "dist/latest${suffix}.yml" ]]; then
+                mv "dist/latest${suffix}.yml" "dist/beta${suffix}.yml"
+              fi
+            done
+          fi
       - name: Verify cross-platform artifacts and updater metadata
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
