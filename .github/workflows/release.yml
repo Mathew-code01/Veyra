@@ -7,6 +7,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # Match CI: the bundled CPU ONNX Runtime is enough for local AI. The optional
+  # Linux CUDA download uses a tar streaming API that is incompatible with the
+  # patched tar 8 line required by the security audit.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  ONNXRUNTIME_INSTALL_CUDA: skip
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false

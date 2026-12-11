@@ -94,6 +94,8 @@
   "overrides": {
     "adm-zip": "0.6.1",
     "axios": "1.22.0",
-    "sharp": "$sharp"
+    "node-gyp": "13.2.0",
+    "sharp": "$sharp",
+    "tar": "8.1.7"
   }
 }
