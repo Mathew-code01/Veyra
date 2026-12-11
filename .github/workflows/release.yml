@@ -214,6 +214,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Normalize Early Access updater metadata
+        if: ${{ contains(github.ref_name, '-beta.') }}
+        run: |
+          # electron-builder's GitHub provider always writes latest*.yml, but
+          # the beta update channel reads beta*.yml and the manifest requires
+          # those names for an Early Access prerelease.
+          for suffix in "" "-mac" "-linux"; do
+            if [[ -f "dist/latest${suffix}.yml" ]]; then
+              mv "dist/latest${suffix}.yml" "dist/beta${suffix}.yml"
+            fi
+          done
       - name: Validate version, artifacts, and updater metadata
         env:
           MINIMUM_SUPPORTED_VERSION: ${{ vars.MINIMUM_SUPPORTED_VERSION }}

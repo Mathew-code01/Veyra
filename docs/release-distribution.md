@@ -36,7 +36,7 @@ GitHub Releases is not unlimited or a guaranteed CDN. Retain a reasonable number
 4. Push a new matching tag, for example `git tag v0.5.8-beta.1` and `git push origin v0.5.8-beta.1`. Never reuse a tag or overwrite an existing Release. A tag pointing outside `main` is rejected.
 5. The workflow creates a draft, verifies every asset and updater file against the manifest, then publishes the verified Early Access prerelease automatically. A failed workflow may leave a draft; review and repair it deliberately, never assume it was published.
 
-Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings; `electron-updater` uses its beta channel while retaining downgrade protection.
+Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings; `electron-updater` uses its beta channel while retaining downgrade protection. Electron Builder's GitHub provider always writes `latest*.yml`, so the Early Access staging job renames those files before manifest validation and upload.
 
 ## Publish a stable release
 
