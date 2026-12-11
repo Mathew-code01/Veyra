@@ -276,6 +276,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           name: ${{ contains(github.ref_name, '-beta.') && 'VEYRA Early Access' || 'VEYRA Desktop' }} ${{ github.ref_name }}
           generate_release_notes: true
           draft: true
