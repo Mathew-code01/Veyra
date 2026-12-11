@@ -53,6 +53,7 @@ jobs:
       - run: npm run lint
       - run: npm run veyra:secret:check
       - run: npm audit --audit-level=high
+      - run: npm run build:icons
       - run: npm test
       - run: npm run test:release
 
