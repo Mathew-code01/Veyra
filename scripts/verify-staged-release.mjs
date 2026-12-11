@@ -76,20 +76,33 @@ for (const name of requiredFiles) {
   if (!assets.has(name)) throw new Error(`GitHub Release is missing required asset ${name}.`);
 }
 
+const repository = process.env.GITHUB_REPOSITORY ?? "Mathew-code01/Veyra";
+const downloadPrefix = `${releaseUrl.origin}/${repository}/releases/download/`;
+const draftAssetUrl = (value, name) =>
+  value.startsWith(`${downloadPrefix}untagged-`) && value.endsWith(`/${encodeURIComponent(name)}`);
+
 const manifestAsset = assets.get("release-manifest.json");
-const expectedManifestUrl = `${releaseUrl.origin}/${process.env.GITHUB_REPOSITORY ?? "Mathew-code01/Veyra"}/releases/download/${encodeURIComponent(expectedTag)}/release-manifest.json`;
-if (manifestAsset.browser_download_url !== expectedManifestUrl) {
+const expectedManifestUrl = `${downloadPrefix}${encodeURIComponent(expectedTag)}/release-manifest.json`;
+if (
+  isDraft
+    ? manifestAsset.browser_download_url !== expectedManifestUrl &&
+      !draftAssetUrl(manifestAsset.browser_download_url, "release-manifest.json")
+    : manifestAsset.browser_download_url !== expectedManifestUrl
+) {
   throw new Error("The release manifest asset URL does not match the GitHub Release.");
 }
 for (const asset of manifest.assets) {
   const uploaded = assets.get(asset.name);
-  const expectedUrl = `${releaseUrl.origin}/${process.env.GITHUB_REPOSITORY ?? "Mathew-code01/Veyra"}/releases/download/${encodeURIComponent(expectedTag)}/${encodeURIComponent(asset.name)}`;
-  if (uploaded.browser_download_url !== expectedUrl || uploaded.browser_download_url !== asset.url ||
-    uploaded.size !== asset.sizeBytes) {
+  const expectedUrl = `${downloadPrefix}${encodeURIComponent(expectedTag)}/${encodeURIComponent(asset.name)}`;
+  const urlMatches = isDraft
+    ? uploaded.browser_download_url === expectedUrl ||
+      draftAssetUrl(uploaded.browser_download_url, asset.name)
+    : uploaded.browser_download_url === expectedUrl && uploaded.browser_download_url === asset.url;
+  if (!urlMatches || uploaded.size !== asset.sizeBytes) {
     throw new Error(`Published release asset metadata does not match ${asset.name}.`);
   }
   if (uploaded.digest !== `sha256:${asset.sha256}`) {
-    throw new Error(`GitHub's uploaded SHA-256 digest does not match ${asset.name}.`);
+    throw new Error("GitHub's uploaded SHA-256 digest does not match " + asset.name + ".");
   }
 }
 

@@ -269,7 +269,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -n 1)
+          if [ -n "$EXISTING" ]; then
             echo "A GitHub Release already exists for $GITHUB_REF_NAME; refusing to mutate or republish it."
             exit 1
           fi
@@ -297,17 +299,27 @@ jobs:
             dist/release-manifest.json
             dist/RELEASE_READINESS.md
             dist/RELEASE_NOTES.md
-      - name: Verify staged draft assets
+      - name: Resolve staged draft release
+        id: staged
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > dist/github-release.json
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -n 1)
+          test -n "$RELEASE_ID"
+          echo "id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+      - name: Verify staged draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.staged.outputs.id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > dist/github-release.json
           node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$GITHUB_REF_NAME" draft
           {
             echo "## Draft release staged — not public"
             echo
             echo "- Tag: \`$GITHUB_REF_NAME\`"
-            echo "- Release URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .html_url)"
+            echo "- Release URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .html_url)"
             echo "- All packages, checksums, and updater metadata were verified against the draft assets."
             echo "- The verified Early Access prerelease will be published automatically; stable releases remain drafts for separate approval."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -323,17 +335,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.staged.outputs.id }}
         run: |
-          gh release upload "$RELEASE_TAG" dist/release-manifest.json --clobber
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release.json
+          ASSET_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name == "release-manifest.json") | .id')
+          if [ -n "$ASSET_ID" ]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
+          fi
+          UPLOAD_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .upload_url)
+          UPLOAD_URL="${UPLOAD_URL%%\{*}"
+          curl --fail --silent --show-error --request POST \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Content-Type: application/json" \
+            --data-binary @dist/release-manifest.json \
+            "$UPLOAD_URL?name=release-manifest.json" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > dist/github-release.json
           node scripts/verify-staged-release.mjs dist/github-release.json dist/release-manifest.json "$RELEASE_TAG" draft published
       - name: Publish verified Early Access prerelease
         if: ${{ contains(github.ref_name, '-beta.') }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.staged.outputs.id }}
         run: |
-          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -F draft=false -F prerelease=true -F make_latest=false >/dev/null
       - name: Verify published Early Access prerelease
@@ -341,14 +366,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.staged.outputs.id }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > dist/github-release-published.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > dist/github-release-published.json
           node scripts/verify-staged-release.mjs dist/github-release-published.json dist/release-manifest.json "$RELEASE_TAG" published published
           {
             echo "## VEYRA Early Access published"
             echo
             echo "- Tag: \`$RELEASE_TAG\`"
-            echo "- URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .html_url)"
+            echo "- URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .html_url)"
             echo "- All packages, checksums, updater metadata, and uploaded asset digests were verified."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Summarize stable draft
@@ -356,11 +382,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.staged.outputs.id }}
         run: |
           {
             echo "## Stable release staged as draft"
             echo
             echo "- Tag: \`$RELEASE_TAG\`"
-            echo "- Draft URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .html_url)"
+            echo "- Draft URL: $(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .html_url)"
             echo "- No public stable release was created; approval and signing requirements remain in effect."
           } >> "$GITHUB_STEP_SUMMARY"
