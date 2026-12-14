@@ -21,6 +21,10 @@ dist-electron/
 dist-server/
 dist-types/
 
+# Icons generated from build/icon.svg by `npm run build:icons`
+build/icons/
+build/nsis/
+
 # TypeScript build cache
 *.tsbuildinfo
 

@@ -84,8 +84,8 @@ export function createDatabase(options: DatabaseOptions = {}): DatabaseHandle {
 
 let singleton: ReturnType<typeof createDatabase> | undefined;
 
-export function getDatabase(): DatabaseInstance {
-  if (!singleton) singleton = createDatabase();
+export function getDatabase(options: DatabaseOptions = {}): DatabaseInstance {
+  if (!singleton) singleton = createDatabase(options);
   return singleton;
 }
 export function closeDatabase(): void {
@@ -102,6 +102,30 @@ export function closeDatabase(): void {
  */
 export function overrideDatabaseForTesting(handle: DatabaseInstance): void {
   singleton = handle;
+}
+
+function normalizeMigrationSource(script: string): string {
+  return script.replace(/\r\n?/g, "\n");
+}
+
+function checksumMigration(script: string): string {
+  return createHash("sha256")
+    .update(normalizeMigrationSource(script), "utf8")
+    .digest("hex");
+}
+
+/**
+ * Older builds hashed migration files without normalising line endings, so a
+ * profile created on one checkout can record a checksum that differs only by
+ * CRLF/LF. Accept either form, then re-baseline the record to the canonical
+ * checksum. A genuinely changed migration still fails the check.
+ */
+function getLegacyChecksums(script: string): string[] {
+  const normalized = normalizeMigrationSource(script);
+  const crlf = normalized.replace(/\n/g, "\r\n");
+  return [normalized, crlf].map((value) =>
+    createHash("sha256").update(value, "utf8").digest("hex"),
+  );
 }
 
 function runMigrations(sqlite: Database.Database, migrationsFolder: string): void {
@@ -167,21 +191,29 @@ function runMigrations(sqlite: Database.Database, migrationsFolder: string): voi
     `INSERT INTO veyra_schema_migrations (migration_id, checksum, applied_at)
      VALUES (?, ?, ?)`,
   );
+  const rebaselineMigration = sqlite.prepare(
+    "UPDATE veyra_schema_migrations SET checksum = ? WHERE migration_id = ?",
+  );
 
   for (const migration of migrations) {
     if (!migration.script.trim()) {
       throw new Error(`Database migration "${migration.file}" is empty.`);
     }
 
-    const checksum = createHash("sha256")
-      .update(migration.script, "utf8")
-      .digest("hex");
+    const checksum = checksumMigration(migration.script);
     const appliedChecksum = appliedById.get(migration.file);
 
     if (appliedChecksum !== undefined) {
       if (appliedChecksum !== checksum) {
-        throw new Error(
-          `Applied migration "${migration.file}" has changed; refusing to rerun it.`,
+        if (!getLegacyChecksums(migration.script).includes(appliedChecksum)) {
+          throw new Error(
+            `Applied migration "${migration.file}" has changed; refusing to rerun it.`,
+          );
+        }
+
+        rebaselineMigration.run(checksum, migration.file);
+        console.warn(
+          `[database] Re-baselined "${migration.file}" to the normalized checksum; its SQL content is unchanged.`,
         );
       }
       continue;

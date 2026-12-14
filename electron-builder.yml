@@ -9,13 +9,15 @@ directories:
 files:
   - dist-electron/**/*
   - client/dist/**/*
+  - build/icons/icon.png
   - package.json
 
 extraMetadata:
   name: veyra
   productName: VEYRA
   description: Privacy-first AI interview copilot desktop application.
-  author: VEYRA
+  author:
+    name: VEYRA
 
 asar: true
 asarUnpack:
@@ -46,7 +48,11 @@ nsis:
   deleteAppDataOnUninstall: false
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: Veyra
+  shortcutName: VEYRA
+  installerIcon: build/icons/icon.ico
+  uninstallerIcon: build/icons/icon.ico
+  installerHeader: build/nsis/installerHeader.bmp
+  installerSidebar: build/nsis/installerSidebar.bmp
   license: build/license.txt
   artifactName: Veyra-Setup-${version}.${ext}
   differentialPackage: true
@@ -101,12 +107,12 @@ linux:
       arch:
         - x64
   category: Office
-  maintainer: Veyra Team <support@veyra.app>
+  maintainer: VEYRA <support@veyra.app>
   artifactName: Veyra-${version}-${arch}.${ext}
   executableName: veyra
   desktop:
     entry:
-      Name: Veyra
+      Name: VEYRA
       Comment: Privacy-first AI interview copilot
       Categories: Office;Utility;
 

@@ -67,8 +67,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
       - run: npm run build:icons
+      - run: npm run build
       - name: Package Windows (NSIS + Portable)
         run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
         env:
@@ -119,8 +119,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
       - run: npm run build:icons
+      - run: npm run build
       - name: Package macOS
         shell: bash
         run: |
@@ -184,8 +184,8 @@ jobs:
           cache: npm
       - run: sudo apt-get update && sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common rpm
       - run: npm ci
-      - run: npm run build
       - run: npm run build:icons
+      - run: npm run build
       - run: npx electron-builder --linux --x64 --config electron-builder.yml --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false

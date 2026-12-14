@@ -15,7 +15,7 @@
 // - Window creation happens only in the main process.
 // ============================================================================
 
-import { BrowserWindow, screen } from "electron";
+import { app, BrowserWindow, screen } from "electron";
 import path from "node:path";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
@@ -107,7 +107,7 @@ export function createOverlayWindow(opts?: {
     movable: true,
     skipTaskbar: true,
     backgroundColor: "#00000000",
-    title: "Veyra Overlay",
+    title: "VEYRA Overlay",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
@@ -163,7 +163,7 @@ async function loadOverlayRenderer(window: BrowserWindow, sessionId?: string): P
       return;
     }
 
-    const indexPath = path.join(__dirname, "../../client/dist/index.html");
+    const indexPath = path.join(app.getAppPath(), "client/dist/index.html");
     await window.loadFile(indexPath, { hash: `/overlay${query}` });
   } catch (error) {
     console.error("[Veyra] Failed to load overlay renderer.", error);

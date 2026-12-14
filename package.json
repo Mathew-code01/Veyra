@@ -1,10 +1,10 @@
 {
   "name": "veyra",
-  "version": "0.5.8-beta.1",
+  "version": "0.5.8-beta.2",
   "private": true,
   "description": "Privacy-first AI interview copilot desktop application.",
   "author": {
-    "name": "Veyra"
+    "name": "VEYRA"
   },
   "repository": {
     "type": "git",
@@ -15,10 +15,10 @@
   "main": "dist-electron/desktop/main/index.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && npm run build:client && npm run build:electron",
+    "build": "npm run typecheck && npm run build:client && npm run build:electron && node scripts/verify-build-outputs.js",
     "build:client": "vite build",
     "build:electron": "tsc -p tsconfig.desktop.json && node scripts/copy-database-migrations.js && node scripts/prepare-electron-runtime.js && node scripts/build-electron-preload.js",
-    "build:icons": "node scripts/generate-icons.mjs",
+    "build:icons": "node scripts/generate-icons.mjs && node scripts/generate-nsis-artwork.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "preview": "vite preview",

@@ -1,9 +1,22 @@
-VEYRA Desktop License Agreement
+VEYRA Desktop - Early Access
+Copyright (c) 2026 VEYRA. All rights reserved.
 
-Copyright (c) 2025 Veyra. All rights reserved.
+VEYRA Desktop is proprietary software. Installing or using it does not
+grant an open-source licence for VEYRA's own code.
 
-This software is provided under the VEYRA Desktop License Agreement.
-By installing or using VEYRA Desktop, you agree to be bound by the terms
-of this agreement.
+This Early Access build is unsigned. Windows SmartScreen may warn that the
+publisher is unrecognised. Do not disable operating-system security to
+force an install. Verify the SHA-256 hash published with the release
+before running the installer.
 
-For the full license text, visit: https://veyra-al.vercel.app/license
+Licence terms, copyright, signing status and third-party notices:
+https://veyra-al.vercel.app/license
+
+Terms of service:
+https://veyra-al.vercel.app/terms
+
+Support status:
+https://veyra-al.vercel.app/contact
+
+Website:
+https://veyra-al.vercel.app

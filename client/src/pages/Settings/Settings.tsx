@@ -5,7 +5,16 @@ import { Card, CardContent } from "@/components/ui/Card";
 import { InstallationGuidance } from "@/components/onboarding/InstallationGuidance";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Bot, Cpu, ExternalLink, KeyRound, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  Bot,
+  Cpu,
+  ExternalLink,
+  Info,
+  KeyRound,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 
 import { UpdatesSettings } from "./UpdatesSettings";
 
@@ -13,6 +22,11 @@ import type {
   ProviderStatus,
   ProvidersGetStatusResult,
 } from "../../../../desktop/ipc/providers.ipc";
+
+const VEYRA_WEBSITE_URL = "https://veyra-al.vercel.app";
+const VEYRA_LICENSE_URL = `${VEYRA_WEBSITE_URL}/license`;
+const VEYRA_SUPPORT_URL = `${VEYRA_WEBSITE_URL}/contact`;
+const VEYRA_RELEASES_URL = "https://github.com/Mathew-code01/Veyra/releases";
 
 const PROVIDER_LINKS: Record<string, { keyUrl: string; note: string }> = {
   gemini: { keyUrl: "https://aistudio.google.com/app/apikey", note: "Google AI Studio API key" },
@@ -22,6 +36,75 @@ const PROVIDER_LINKS: Record<string, { keyUrl: string; note: string }> = {
   huggingface: { keyUrl: "https://huggingface.co/settings/tokens", note: "Hugging Face access token" },
   openrouter: { keyUrl: "https://openrouter.ai/settings/keys", note: "OpenRouter API key" },
 };
+
+const EXTERNAL_LINK_CLASS =
+  "inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink-soft transition-colors hover:border-brand-line hover:text-brand-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-brand";
+
+function AboutSettings() {
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    void (async () => {
+      try {
+        const current = await window.veyra?.app?.getVersion?.();
+        if (active && current) setVersion(current);
+      } catch {
+        // The app version is optional; the panel still links to the right pages.
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <div className="grid gap-3">
+      <Card>
+        <CardContent className="p-5">
+          <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-ink-faint">
+            VEYRA Desktop
+          </p>
+          <h3 className="mt-1 text-lg font-semibold text-ink">
+            {version ? `Version ${version}` : "Version unavailable"}
+          </h3>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-soft">
+            Privacy-first interview preparation and optional live assistance. This Early Access build is
+            distributed unsigned, so Windows may show a SmartScreen warning. Only install a package you
+            downloaded from the official release page and verified against its published checksums.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <a href={VEYRA_WEBSITE_URL} target="_blank" rel="noreferrer" className={EXTERNAL_LINK_CLASS}>
+              VEYRA website <ExternalLink size={12} />
+            </a>
+            <a href={VEYRA_LICENSE_URL} target="_blank" rel="noreferrer" className={EXTERNAL_LINK_CLASS}>
+              Licence &amp; third-party notices <ExternalLink size={12} />
+            </a>
+            <a href={VEYRA_SUPPORT_URL} target="_blank" rel="noreferrer" className={EXTERNAL_LINK_CLASS}>
+              Support <ExternalLink size={12} />
+            </a>
+            <a href={VEYRA_RELEASES_URL} target="_blank" rel="noreferrer" className={EXTERNAL_LINK_CLASS}>
+              Release notes <ExternalLink size={12} />
+            </a>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-ink">Privacy and capture</h3>
+          <p className="mt-1 text-sm leading-6 text-ink-soft">
+            Microphone and screen capture are off by default. Everything stays on this device until you
+            configure a provider or enable a cloud path. Candidate context is kept separate from AI
+            suggestions.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
 
 function AiProviderSettings() {
   const navigate = useNavigate();
@@ -381,6 +464,12 @@ const SECTIONS = [
     description: "Release channel and installs",
     icon: RefreshCw,
   },
+  {
+    id: "about",
+    label: "About & support",
+    description: "Version, licence and help",
+    icon: Info,
+  },
 ] as const;
 
 type SettingsSection = (typeof SECTIONS)[number]["id"];
@@ -456,6 +545,7 @@ export function Settings() {
         <section aria-label="Settings content" className="min-w-0">
           {section === "ai" && <AiProviderSettings />}
           {section === "updates" && <UpdatesSettings />}
+          {section === "about" && <AboutSettings />}
         </section>
       </div>
     </PageContainer>

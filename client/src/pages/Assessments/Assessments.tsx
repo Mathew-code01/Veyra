@@ -17,7 +17,7 @@ export function Assessments() {
     setError(undefined);
     try {
       const api = window.veyra?.practice;
-      if (!api?.listSessions || !api.getReport) throw new Error("Assessment services are unavailable. Open this workspace in Veyra Desktop.");
+      if (!api?.listSessions || !api.getReport) throw new Error("Assessment services are unavailable. Open this workspace in VEYRA Desktop.");
       const result = await api.listSessions({});
       if (!result?.success) throw new Error(result?.error?.message ?? "Could not load practice assessments.");
       const sessions = (result.data ?? []).slice(0, 100);

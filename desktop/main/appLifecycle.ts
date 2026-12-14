@@ -299,7 +299,7 @@ async function initializeApplicationServices(): Promise<void> {
   const databasePath = join(app.getPath("userData"), "veyra.db");
 
   console.info("[VEYRA startup] Opening the local profile database.");
-  databaseHandle = createDatabase({
+  databaseHandle = getDatabase({
     filename: databasePath,
     migrationsFolder: join(__dirname, "../../database/migrations"),
   });

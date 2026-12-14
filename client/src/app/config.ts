@@ -9,7 +9,7 @@ const ConfigSchema = z.object({
 
   apiUrl: z.string().url().optional(),
 
-  appName: z.string().default("Veyra"),
+  appName: z.string().default("VEYRA"),
 });
 
 const rawConfig = {
@@ -17,7 +17,7 @@ const rawConfig = {
 
   apiUrl: import.meta.env.VITE_API_URL,
 
-  appName: import.meta.env.VITE_APP_NAME ?? "Veyra",
+  appName: import.meta.env.VITE_APP_NAME ?? "VEYRA",
 };
 
 export const config = ConfigSchema.parse(rawConfig);

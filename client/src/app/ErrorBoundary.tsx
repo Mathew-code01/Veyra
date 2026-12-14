@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Veyra application error", error, errorInfo);
+    console.error("VEYRA application error", error, errorInfo);
   }
 
   private handleReload = () => {
@@ -47,7 +47,7 @@ export class ErrorBoundary extends Component<Props, State> {
           </div>
 
           <h1 className="mt-5 text-xl font-semibold">
-            Veyra encountered an error
+            VEYRA encountered an error
           </h1>
 
           <p className="mt-2 text-sm leading-6 text-zinc-500">

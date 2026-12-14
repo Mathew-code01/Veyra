@@ -17,7 +17,8 @@ const panel =
   "rounded-xl border border-[#E2E5EF] bg-white p-5 shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)]";
 
 export function UpdatesSettings() {
-  const [currentVersion, setCurrentVersion] = useState("0.5.7");
+  // Resolved from the running executable; never hard-code a build number here.
+  const [currentVersion, setCurrentVersion] = useState("");
   const [channel, setChannel] = useState<"stable" | "beta">("stable");
   const [autoCheck, setAutoCheck] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -342,7 +343,7 @@ export function UpdatesSettings() {
                   VEYRA Desktop
                 </h3>
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700">
-                  v{currentVersion}
+                  v{currentVersion || "…"}
                 </span>
                 <span
                   className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${

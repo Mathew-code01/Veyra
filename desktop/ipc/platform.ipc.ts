@@ -11,6 +11,15 @@ const SESSION_PROVIDER = 'veyra-platform-session-v1';
 const INSTALLATION_PROVIDER = 'veyra-platform-installation-v1';
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/*
+ * Packaged builds must ship with the deployed production endpoints. They are
+ * deliberately not "localhost" defaults: a release that depends on an unset
+ * environment variable used to abort startup before any window was created.
+ * Environment variables still take precedence for staging and local testing.
+ */
+const PRODUCTION_PLATFORM_URL = 'https://veyra-platform.onrender.com';
+const PRODUCTION_WEBSITE_URL = 'https://veyra-al.vercel.app';
+
 interface PlatformUser { id: string; email: string; emailConfirmed: boolean; }
 interface StoredSession {
   accessToken: string;
@@ -28,7 +37,9 @@ interface PlatformIpcOptions {
 }
 
 function configuredWebsiteUrl(value?: string): string {
-  const raw = value?.trim() || (!app.isPackaged ? 'http://127.0.0.1:5174' : '');
+  const raw =
+    value?.trim() ||
+    (app.isPackaged ? PRODUCTION_WEBSITE_URL : 'http://127.0.0.1:5174');
   if (!raw) throw new Error('VEYRA Website URL is not configured. Set VEYRA_WEBSITE_URL.');
   const url = new URL(raw);
   const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
@@ -37,7 +48,9 @@ function configuredWebsiteUrl(value?: string): string {
 }
 
 function configuredBaseUrl(value?: string): string {
-  const raw = value?.trim() || (!app.isPackaged ? 'http://127.0.0.1:3000' : '');
+  const raw =
+    value?.trim() ||
+    (app.isPackaged ? PRODUCTION_PLATFORM_URL : 'http://127.0.0.1:3000');
   if (!raw) throw new Error('VEYRA Platform URL is not configured. Set VEYRA_PLATFORM_API_URL.');
   const url = new URL(raw);
   const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);

@@ -5,7 +5,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-electron', 'dist-server', 'build', 'node_modules', 'workers', '**/*.d.ts']),
+  globalIgnores(['dist', '**/dist/**', 'dist-electron', 'dist-server', 'build', 'node_modules', 'workers', '**/*.d.ts']),
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     plugins: {

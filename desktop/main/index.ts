@@ -1,6 +1,6 @@
 // desktop/main/index.ts
 
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
@@ -173,7 +173,15 @@ async function bootstrap(): Promise<void> {
 
     createMainWindow();
   } catch (error) {
-    console.error("[Veyra] Failed to bootstrap application.", error);
+    console.error("[VEYRA] Failed to bootstrap application.", error);
+
+    // Without this, a startup failure left a running process with no window.
+    dialog.showErrorBox(
+      "VEYRA could not start",
+      `VEYRA stopped during startup.\n\n${
+        error instanceof Error ? error.message : String(error)
+      }\n\nRestart VEYRA. If the problem continues, reinstall the current build from the official release page.`,
+    );
 
     app.exit(1);
   }

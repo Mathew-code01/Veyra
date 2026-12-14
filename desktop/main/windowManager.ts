@@ -1,6 +1,14 @@
 // desktop/main/windowManager.ts
 
-import { BrowserWindow, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeImage,
+  screen,
+  shell,
+  type NativeImage,
+} from "electron";
 import path from "node:path";
 
 import {
@@ -27,6 +35,36 @@ const isDevelopment = process.env.NODE_ENV === "development";
 
 const rendererUrl = process.env.VEYRA_RENDERER_URL ?? "http://localhost:5174";
 
+/**
+ * Resolve a path against the application root.
+ *
+ * Electron runs the compiled main process from `dist-electron/desktop/main`,
+ * which is not the package root: inside `app.asar` the renderer lives at
+ * `client/dist` and the icons at `build/icons`. Counting `..` segments from the
+ * compiled file silently pointed one level too high in production builds, so
+ * the packaged app loaded no renderer at all. `app.getAppPath()` is the
+ * authoritative package root in both development and packaged runs.
+ */
+function applicationPath(...segments: string[]): string {
+  return path.join(app.getAppPath(), ...segments);
+}
+
+/**
+ * Windows and macOS take the window icon from the packaged executable or app
+ * bundle. Linux reads it from the window itself, so the PNG is shipped inside
+ * the app and referenced explicitly.
+ */
+function getWindowIcon(): NativeImage | undefined {
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return undefined;
+  }
+
+  const iconPath = applicationPath("build/icons/icon.png");
+  const icon = nativeImage.createFromPath(iconPath);
+
+  return icon.isEmpty() ? undefined : icon;
+}
+
 export function createMainWindow(): BrowserWindow {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) {
@@ -38,6 +76,8 @@ export function createMainWindow(): BrowserWindow {
     return mainWindow;
   }
 
+  const windowIcon = getWindowIcon();
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -48,7 +88,11 @@ export function createMainWindow(): BrowserWindow {
 
     backgroundColor: "#0b0d10",
 
-    title: "Veyra",
+    title: "VEYRA",
+
+    // Passing `icon: undefined` makes Electron warn that the argument is not a
+    // path or NativeImage, so only set the option when a PNG was loaded.
+    ...(windowIcon ? { icon: windowIcon } : {}),
 
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
@@ -253,12 +297,32 @@ async function loadRenderer(window: BrowserWindow): Promise<void> {
       return;
     }
 
-    const indexPath = path.join(__dirname, "../../client/dist/index.html");
+    const indexPath = applicationPath("client/dist/index.html");
 
     await window.loadFile(indexPath);
   } catch (error) {
-    console.error("[Veyra] Failed to load renderer.", error);
+    reportRendererFailure(window, error);
   }
+}
+
+function reportRendererFailure(window: BrowserWindow, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+
+  console.error("[VEYRA] Failed to load renderer.", error);
+
+  // A package that omitted the renderer used to fail silently: the window was
+  // created with `show: false`, `ready-to-show` never fired, and the app looked
+  // like it had not started. Make the fault visible instead.
+  if (window.isDestroyed()) {
+    return;
+  }
+
+  window.show();
+
+  dialog.showErrorBox(
+    "VEYRA could not start",
+    `The VEYRA interface could not be loaded.\n\n${message}\n\nReinstall VEYRA from a fresh download.`,
+  );
 }
 
 function isAllowedRendererUrl(url: string): boolean {

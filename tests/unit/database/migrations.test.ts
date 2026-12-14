@@ -1,8 +1,10 @@
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../../database/client";
+import {
+  closeDatabase,
+  createDatabase,
+  getDatabase,
+} from "../../../database/client";
 import { profiles } from "../../../database/schema";
 
 const temporaryDirectories: string[] = [];
@@ -248,6 +254,94 @@ describe("database migrations", () => {
       ).toBe(0);
     } finally {
       sqlite.close();
+    }
+  });
+
+  it("re-baselines an applied migration that only differs by line endings", () => {
+    const directory = createTemporaryDirectory();
+    const migrationsFolder = join(directory, "migrations");
+    const databasePath = join(directory, "line-endings.db");
+    mkdirSync(migrationsFolder);
+
+    const names = [
+      "0000_initial.sql",
+      "0001_memory.sql",
+      "0002_candidate_evidence.sql",
+      "0003_memory_fts5.sql",
+      "0004_provider_credentials.sql",
+      "0005_provider_settings.sql",
+      "0006_candidate_profiles.sql",
+      "0007_memory_candidate_scope.sql",
+    ];
+    for (const name of names) {
+      copyFileSync(
+        join(process.cwd(), "database", "migrations", name),
+        join(migrationsFolder, name),
+      );
+    }
+
+    const memoryPath = join(migrationsFolder, "0001_memory.sql");
+    const lf = readFileSync(memoryPath, "utf8").replace(/\r\n/g, "\n");
+    writeFileSync(memoryPath, lf, "utf8");
+
+    const initial = createDatabase({ filename: databasePath, migrationsFolder });
+    initial.close();
+
+    // Older builds hashed the raw file bytes. A profile created from a CRLF
+    // checkout therefore stored a checksum that differs only by line endings.
+    const legacyChecksum = createHash("sha256")
+      .update(lf.replace(/\n/g, "\r\n"), "utf8")
+      .digest("hex");
+    const normalizedChecksum = createHash("sha256")
+      .update(lf, "utf8")
+      .digest("hex");
+    expect(legacyChecksum).not.toBe(normalizedChecksum);
+
+    const seeded = new Database(databasePath);
+    try {
+      seeded
+        .prepare(
+          "UPDATE veyra_schema_migrations SET checksum = ? WHERE migration_id = '0001_memory.sql'",
+        )
+        .run(legacyChecksum);
+    } finally {
+      seeded.close();
+    }
+
+    const reopened = createDatabase({ filename: databasePath, migrationsFolder });
+    try {
+      expect(
+        reopened.sqlite
+          .prepare(
+            "SELECT checksum FROM veyra_schema_migrations WHERE migration_id = '0001_memory.sql'",
+          )
+          .get().checksum,
+      ).toBe(normalizedChecksum);
+      expect(reopened.sqlite.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("honours explicit paths when the database singleton is first created", () => {
+    const directory = createTemporaryDirectory();
+    const databasePath = join(directory, "singleton.db");
+
+    closeDatabase();
+    try {
+      const handle = getDatabase({
+        filename: databasePath,
+        migrationsFolder: join(process.cwd(), "database", "migrations"),
+      });
+
+      expect(existsSync(databasePath)).toBe(true);
+      expect(
+        handle.sqlite
+          .prepare("SELECT COUNT(*) AS count FROM veyra_schema_migrations")
+          .get().count,
+      ).toBe(8);
+    } finally {
+      closeDatabase();
     }
   });
 

@@ -96,6 +96,19 @@ const applicationRoutes = [
   { path: "/overlay", element: <CopilotOverlay /> },
 ];
 
-export const router = window.location.hash.startsWith("#/overlay")
+const isOverlay = window.location.hash.startsWith("#/overlay");
+
+/*
+ * The packaged app loads the renderer from `file://…/app.asar/client/dist/
+ * index.html`. A browser-history router reads that URL's pathname, which
+ * matches no route, so the installed build rendered React Router's default
+ * error page instead of the workspace. Hash routing keeps the same routes and
+ * links working from a file URL; the dev server keeps normal history routing.
+ */
+const isFileProtocol = window.location.protocol === "file:";
+
+export const router = isOverlay
   ? createHashRouter([{ path: "/overlay", element: <CopilotOverlay /> }])
-  : createBrowserRouter(applicationRoutes);
+  : isFileProtocol
+    ? createHashRouter(applicationRoutes)
+    : createBrowserRouter(applicationRoutes);

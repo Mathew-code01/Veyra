@@ -590,7 +590,7 @@ export function CopilotOverlay() {
             ) : (
               <Send className="h-3.5 w-3.5" />
             )}
-            {busy ? "Analysing" : "Ask Veyra"}
+            {busy ? "Analysing" : "Ask VEYRA"}
           </button>
         </div>
       </form>

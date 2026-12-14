@@ -22,7 +22,8 @@
     },
     "typeRoots": ["src/@types", "node_modules/@types"],
     "composite": true,
-    "emitDeclarationOnly": true
+    "emitDeclarationOnly": true,
+    "declarationDir": "dist-types/client"
   },
   "include": [
     "client/src",
