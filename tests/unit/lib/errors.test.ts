@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  friendlyErrorMessage,
+  redactSensitive,
+  technicalDetails,
+} from "../../../client/src/lib/errors";
+
+describe("error presentation", () => {
+  it("redacts bearer tokens, API keys, JWTs and local user paths", () => {
+    const raw =
+      "Authorization: Bearer abc.def.ghi api_key=sk-supersecret1234567890 " +
+      "C:\\Users\\matthew\\AppData\\Roaming\\VEYRA\\state.json eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijkl";
+    const redacted = redactSensitive(raw);
+
+    expect(redacted).not.toContain("abc.def.ghi");
+    expect(redacted).not.toContain("sk-supersecret1234567890");
+    expect(redacted).not.toContain("matthew");
+    expect(redacted).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(redacted).toContain("[redacted]");
+    expect(redacted).toContain("%USERPROFILE%");
+  });
+
+  it("maps expired sessions and network failures to helpful copy", () => {
+    expect(friendlyErrorMessage(new Error("Authentication failed: invalid_grant 401"), "fallback")).toMatch(
+      /session is no longer active/i,
+    );
+    expect(friendlyErrorMessage(new Error("Failed to fetch"), "fallback")).toMatch(
+      /could not reach the service/i,
+    );
+    expect(friendlyErrorMessage(new Error("AbortError: aborted"), "fallback")).toMatch(
+      /took too long/i,
+    );
+    expect(
+      friendlyErrorMessage(new Error("IPC sender is untrusted"), "fallback"),
+    ).toMatch(/verify this request/i);
+  });
+
+  it("falls back for empty or unknown values", () => {
+    expect(friendlyErrorMessage(undefined, "Try again.")).toBe("Try again.");
+    expect(friendlyErrorMessage("", "Try again.")).toBe("Try again.");
+    expect(friendlyErrorMessage(new Error("Provider configuration missing"), "fallback")).toBe(
+      "Provider configuration missing",
+    );
+  });
+
+  it("redacts credentials from technical details and limits their length", () => {
+    const details = technicalDetails(
+      new Error(`Request failed with token=secret-token-value at C:\\Users\\alice\\app\\file.ts`),
+    );
+    expect(details).toContain("[redacted]");
+    expect(details).not.toContain("secret-token-value");
+    expect(details).not.toContain("alice");
+    expect(technicalDetails(undefined)).toBeUndefined();
+
+    const long = technicalDetails("x".repeat(5000));
+    expect(long?.length).toBeLessThanOrEqual(1801);
+  });
+});
