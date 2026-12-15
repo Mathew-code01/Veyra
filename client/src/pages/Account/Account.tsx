@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, ShieldCheck, Laptop, CreditCard, CircleAlert, LogIn, LogOut, ExternalLink, UserRound } from "lucide-react";
+﻿import { useCallback, useEffect, useState } from "react";
+import { RefreshCw, ShieldCheck, Laptop, CreditCard, LogIn, LogOut, ExternalLink, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { ErrorState } from "@/components/common/ErrorState";
+import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 type AccountSnapshot = Awaited<ReturnType<typeof window.veyra.platform.refreshAccount>>;
 type AiModes = { subscription: boolean; credits: boolean; byok: boolean; local: boolean };
@@ -49,7 +52,7 @@ export function Account() {
         setLocale(String(account.profile.locale ?? "en"));
       } else setSnapshot(undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not reach VEYRA Platform. Try again when online.");
+      setError(friendlyErrorMessage(cause, "Could not reach VEYRA Platform. Try again when online."));
     } finally { setBusy(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -57,19 +60,19 @@ export function Account() {
   const signIn = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError("");
     try { await window.veyra.platform.signIn({ email, password }); setPassword(""); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Sign in failed. Check your connection and credentials."); }
+    catch (cause) { setError(friendlyErrorMessage(cause, "Sign in did not complete. Check your connection and try again.")); }
     finally { setBusy(false); }
   };
   const signOut = async () => {
     setBusy(true); setError("");
     try { await window.veyra.platform.signOut(); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not sign out."); }
+    catch (cause) { setError(friendlyErrorMessage(cause, "Could not sign out. Try again.")); }
     finally { setBusy(false); }
   };
   const registerDevice = async () => {
     setBusy(true); setError("");
     try { await window.veyra.platform.registerDevice(); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Device registration failed."); }
+    catch (cause) { setError(friendlyErrorMessage(cause, "Could not register this device. Try again.")); }
     finally { setBusy(false); }
   };
   const saveProfile = async (event: React.FormEvent) => {
@@ -80,7 +83,7 @@ export function Account() {
       setDisplayName(String(account.profile.displayName ?? ""));
       setLocale(String(account.profile.locale ?? "en"));
       setMessage("Your profile is updated across VEYRA.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Profile update failed. Check your connection and try again."); }
+    } catch (cause) { setError(friendlyErrorMessage(cause, "Profile update did not complete. Check your connection and try again.")); }
     finally { setBusy(false); }
   };
   const changeModes = async (modes: AiModes) => {
@@ -90,18 +93,18 @@ export function Account() {
       setMessage("Usage modes updated by VEYRA Platform.");
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not change usage modes.");
+      setError(friendlyErrorMessage(cause, "Could not change usage modes."));
     } finally { setBusy(false); }
   };
   const openWebsite = async (destination: "account" | "billing") => {
     setError("");
     try { await window.veyra.platform.openWebsite(destination); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open the VEYRA Website."); }
+    catch (cause) { setError(friendlyErrorMessage(cause, "Could not open the VEYRA Website.")); }
   };
 
-  return <div className="mx-auto w-full max-w-5xl space-y-7 pb-12">
+  return <PageContainer className="space-y-5 py-6 sm:py-7">
     <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-700">Account</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Your VEYRA account</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">This is the same Platform account used on the VEYRA Website. Profile, subscription, entitlements and device status come from Platform.</p></div><Button variant="outline" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15} className="mr-2"/>Refresh</Button></header>
-    {error && <div role="alert" className="flex gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"><CircleAlert size={18} className="shrink-0"/><span>{error}</span></div>}
+    {error && <ErrorState title="Account" message={error} compact onRetry={() => void refresh()} retryLabel="Reload account" />}
     {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{message}</p>}
     {!state?.authenticated ? <Card className="max-w-xl p-6"><div className="mb-5 flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><LogIn size={19}/></span><div><h2 className="font-semibold">Sign in to VEYRA</h2><p className="mt-1 text-xs text-slate-500">Use your existing VEYRA account credentials.</p></div></div>{!state?.secureStorageAvailable && <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Secure OS credential storage is unavailable. Sign in is disabled to protect your session.</p>}<form onSubmit={(event) => void signIn(event)} className="space-y-4"><label className="block text-sm font-medium">Email<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"/></label><label className="block text-sm font-medium">Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"/></label><Button type="submit" disabled={busy || !state?.secureStorageAvailable} className="w-full">{busy ? "Signing in…" : "Sign in"}</Button></form><p className="mt-4 text-xs leading-5 text-slate-500">New accounts and password recovery are managed on the VEYRA Website. Sessions are stored using OS-backed secure storage.</p></Card> : <>
       <Card className="flex flex-wrap items-center justify-between gap-4 p-5"><div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-full bg-indigo-100 text-indigo-800">{snapshot?.user.email.slice(0, 1).toUpperCase() || "V"}</span><div><p className="text-xs text-slate-500">Signed in as</p><p className="font-semibold">{snapshot?.user.email}</p><p className="mt-1 text-xs text-slate-500">{snapshot?.user.emailConfirmed ? "Email verified" : "Email verification status unavailable"}</p></div></div><Button variant="outline" onClick={() => void signOut()} disabled={busy}><LogOut size={15} className="mr-2"/>Sign out</Button></Card>
@@ -151,5 +154,5 @@ export function Account() {
        </section>
       <Card className="p-5"><div className="flex items-center gap-2 font-semibold"><ShieldCheck size={17} className="text-indigo-700"/>Platform entitlements</div>{snapshot?.entitlements.length ? <ul className="mt-4 divide-y divide-slate-100">{snapshot.entitlements.map((item) => <li key={item.capability} className="flex justify-between gap-4 py-3 text-sm"><span>{item.capability}</span><span className={item.entitled ? "text-emerald-700" : "text-slate-500"}>{item.entitled ? "Available" : "Not included"}</span></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No entitlement records were returned.</p>}</Card>
       <Card className="p-5"><h2 className="font-semibold">Recent cloud usage</h2>{snapshot?.usage.length ? <ul className="mt-3 divide-y divide-slate-100">{snapshot.usage.slice(0, 8).map((row, index) => <li key={String(row.id ?? index)} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{String(row.capability ?? row.modelId ?? "AI usage")}</span><span className="text-slate-500">{row.createdAt ? new Date(String(row.createdAt)).toLocaleString() : "Recorded"}</span></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No cloud usage records are available. Local inference usage is not billed through Platform.</p>}</Card>
-    </>}</div>;
+    </>}</PageContainer>;
 }

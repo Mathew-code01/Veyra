@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 interface WorkspaceProfile {
   readonly id: string;
@@ -190,7 +191,7 @@ export function Profile() {
       await load();
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Could not save profile.",
+        friendlyErrorMessage(caught, "VEYRA could not save your profile changes. Try again."),
       );
     } finally {
       setBusy(false);
@@ -210,9 +211,7 @@ export function Profile() {
       await load();
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not switch workspace.",
+        friendlyErrorMessage(caught, "VEYRA could not switch workspace. Try again."),
       );
     } finally {
       setBusy(false);
@@ -231,9 +230,7 @@ export function Profile() {
       await load();
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not create workspace.",
+        friendlyErrorMessage(caught, "VEYRA could not create the workspace. Try again."),
       );
     } finally {
       setBusy(false);
@@ -267,7 +264,7 @@ export function Profile() {
       await load();
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Could not create profile.",
+        friendlyErrorMessage(caught, "VEYRA could not create your candidate profile. Try again."),
       );
     } finally {
       setBusy(false);

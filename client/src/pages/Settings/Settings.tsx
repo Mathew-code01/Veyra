@@ -3,7 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { InstallationGuidance } from "@/components/onboarding/InstallationGuidance";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Bot,
@@ -16,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { PrivacySettings } from "./PrivacySettings";
 import { UpdatesSettings } from "./UpdatesSettings";
 
 import type {
@@ -129,7 +132,7 @@ function AiProviderSettings() {
       }
       setStatus(result.data);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not load provider settings.");
+      setError(friendlyErrorMessage(caught, "Could not load provider settings."));
     }
   }, []);
 
@@ -158,7 +161,7 @@ function AiProviderSettings() {
       setMessage(`Credential saved securely for ${provider.name}.`);
       await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Credential save failed.");
+      setError(friendlyErrorMessage(caught, "Could not save the key."));
     } finally {
       setBusyProvider(undefined);
     }
@@ -180,7 +183,7 @@ function AiProviderSettings() {
         `${provider.name}: ${health.status}${health.latencyMs === undefined ? "" : ` (${health.latencyMs} ms)`}${health.error ? ` — ${health.error}` : ""}.`,
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Credential health check failed.");
+      setError(friendlyErrorMessage(caught, "Could not check the provider connection."));
     } finally {
       setBusyProvider(undefined);
     }
@@ -200,7 +203,7 @@ function AiProviderSettings() {
       setMessage(`Stored credential removed for ${provider.name}.`);
       await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Credential deletion failed.");
+      setError(friendlyErrorMessage(caught, "Could not remove the stored key."));
     } finally {
       setBusyProvider(undefined);
     }
@@ -220,7 +223,7 @@ function AiProviderSettings() {
       setMessage("Execution mode is set to local-only.");
       await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not update execution mode.");
+      setError(friendlyErrorMessage(caught, "Could not update execution mode."));
     } finally {
       setBusy(false);
     }
@@ -241,7 +244,7 @@ function AiProviderSettings() {
       setMessage(`${provider.name} model preference saved.`);
       await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save the preferred model.");
+      setError(friendlyErrorMessage(caught, "Could not save the preferred model."));
     } finally {
       setBusyProvider(undefined);
     }
@@ -280,9 +283,13 @@ function AiProviderSettings() {
       </Card>
 
       {error && (
-        <p role="alert" className="rounded-[10px] border border-[#f2d3d3] bg-danger-surface px-4 py-3 text-sm text-danger">
-          {error}
-        </p>
+        <ErrorState
+          title="Provider settings"
+          message={error}
+          compact
+          onRetry={() => void refresh()}
+          retryLabel="Reload providers"
+        />
       )}
       {message && (
         <p role="status" className="rounded-[10px] border border-[#cfe9dc] bg-success-surface px-4 py-3 text-sm text-success">
@@ -295,7 +302,7 @@ function AiProviderSettings() {
           <div>
             <h3 className="text-sm font-semibold text-ink">Execution mode</h3>
             <p className="mt-1 max-w-2xl text-sm leading-5 text-ink-soft">
-              Current preference: <span className="font-medium text-ink">{status?.executionMode ?? "loading"}</span>.
+              Current preference: <span className="font-medium text-ink">{status?.executionMode ?? "Checking…"}</span>.
               Cloud inference remains disabled until user consent, model pricing and durable quota policy are configured.
             </p>
           </div>
@@ -459,6 +466,12 @@ const SECTIONS = [
     icon: Bot,
   },
   {
+    id: "privacy",
+    label: "Privacy & permissions",
+    description: "Capture, microphone and screen access",
+    icon: ShieldCheck,
+  },
+  {
     id: "updates",
     label: "Updates",
     description: "Release channel and installs",
@@ -544,6 +557,7 @@ export function Settings() {
 
         <section aria-label="Settings content" className="min-w-0">
           {section === "ai" && <AiProviderSettings />}
+          {section === "privacy" && <PrivacySettings />}
           {section === "updates" && <UpdatesSettings />}
           {section === "about" && <AboutSettings />}
         </section>

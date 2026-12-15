@@ -21,19 +21,43 @@
   --color-primary: #6352c8;
   --color-primary-foreground: #ffffff;
 
-  --color-success: #1F8A5B;
-  --color-success-surface: #E6F5EE;
-  --color-warning: #9A6200;
-  --color-warning-surface: #FFF4DC;
-  --color-danger: #C23B3B;
-  --color-danger-surface: #FDECEC;
-  --color-info: #2B6CB0;
-  --color-info-surface: #E8F1FB;
-  --color-brand-soft: #F0EDFF;
-  --color-brand-muted: #DCD6FF;
-  --color-brand-strong: #5748B8;
   --color-ink-muted: #555563;
   --color-ink-subtle: #7E7E89;
+}
+
+/*
+ * Workspace semantic tokens. Tailwind v4 only generates utilities for `@theme`
+ * variables declared in the stylesheet that imports `tailwindcss`, so these
+ * must live here rather than in a separately imported CSS file.
+ */
+@theme {
+  --color-canvas: #f5f6fa;
+
+  --color-surface: #ffffff;
+  --color-surface-soft: #f8f9fc;
+  --color-surface-tint: #f2f0fb;
+
+  --color-line: #e6e8f0;
+  --color-line-strong: #d9dde9;
+
+  --color-ink: #262738;
+  --color-ink-soft: #5b6178;
+  --color-ink-faint: #838a9e;
+
+  --color-brand: #5b4fc0;
+  --color-brand-strong: #4a3ea6;
+  --color-brand-soft: #f0eefc;
+  --color-brand-muted: #dcd6f5;
+  --color-brand-line: #ded9f5;
+
+  --color-success: #1f8a5b;
+  --color-success-surface: #e8f5ee;
+  --color-warning: #946000;
+  --color-warning-surface: #fff5de;
+  --color-danger: #be4242;
+  --color-danger-surface: #fdeeee;
+  --color-info: #2b6cb0;
+  --color-info-surface: #eaf2fb;
 }
 
 :root {
@@ -129,6 +153,17 @@ button:disabled {
 ::-webkit-scrollbar-thumb:hover {
   background: #b9bfd0;
 }
+
+/* Navigation rails remain wheel/keyboard scrollable on very short windows but
+ * never show a second visible scrollbar beside the page's scroll region. */
+.veyra-scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.veyra-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 :focus-visible { outline: 2px solid #5145cd; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 

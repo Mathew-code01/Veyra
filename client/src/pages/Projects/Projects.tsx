@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 export function Projects() {
   const [projects, setProjects] = useState<readonly any[]>([]);
@@ -40,7 +41,7 @@ export function Projects() {
       if (!list?.success) throw new Error(list?.error?.message ?? "Failed to load projects.");
       setProjects(list.data ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load projects.");
+      setError(friendlyErrorMessage(e, "VEYRA could not load your projects. Try again."));
     } finally {
       setLoading(false);
     }
@@ -67,7 +68,7 @@ export function Projects() {
       setEditingId(null);
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to save project.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not save that project. Try again."));
     } finally {
       setSaveBusy(false);
     }
@@ -88,7 +89,7 @@ export function Projects() {
       if (!res?.success) throw new Error(res?.error?.message ?? "Failed to delete project.");
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to delete project.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not remove that project. Try again."));
     } finally {
       setDeleteBusy(null);
     }

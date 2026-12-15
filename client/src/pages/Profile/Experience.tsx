@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 export function Experience() {
   const [experiences, setExperiences] = useState<readonly any[]>([]);
@@ -36,7 +37,7 @@ export function Experience() {
       if (!list?.success) throw new Error(list?.error?.message ?? "Failed to load experiences.");
       setExperiences(list.data ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load experience.");
+      setError(friendlyErrorMessage(e, "VEYRA could not load your experience entries. Try again."));
     } finally {
       setLoading(false);
     }
@@ -63,7 +64,7 @@ export function Experience() {
       setEditingId(null);
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to save experience.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not save that experience entry. Try again."));
     } finally {
       setSaveBusy(false);
     }
@@ -85,7 +86,7 @@ export function Experience() {
       if (!res?.success) throw new Error(res?.error?.message ?? "Failed to delete experience.");
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to delete experience.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not remove that experience entry. Try again."));
     } finally {
       setDeleteBusy(null);
     }

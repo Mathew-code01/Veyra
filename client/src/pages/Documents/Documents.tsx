@@ -61,7 +61,7 @@ export function Documents() {
       setDocuments(result.data);
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Could not load documents.",
+        friendlyErrorMessage(caught, "VEYRA could not load your documents. Your files were not changed. Try again."),
       );
     } finally {
       setLoading(false);
@@ -131,7 +131,7 @@ export function Documents() {
       await refresh();
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Document import failed.",
+        friendlyErrorMessage(caught, "VEYRA could not import that document. Check the file type and size, then try again."),
       );
     } finally {
       setBusy(false);
@@ -184,7 +184,7 @@ export function Documents() {
       await refresh();
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "Document deletion failed.",
+        friendlyErrorMessage(caught, "VEYRA could not remove that document. Try again."),
       );
     } finally {
       setBusy(false);
@@ -428,6 +428,7 @@ export function Documents() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="document-dialog-title"
+            className="veyra-dialog-enter"
             style={{
               width: "100%",
               maxWidth: 768,
@@ -507,3 +508,5 @@ export function Documents() {
     </PageContainer>
   );
 }
+
+import { friendlyErrorMessage } from "@/lib/errors";

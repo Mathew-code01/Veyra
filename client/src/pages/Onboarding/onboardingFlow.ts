@@ -4,11 +4,16 @@
 // mode rules can be unit tested without mounting the renderer.
 
 import {
+  normalizeOnboardingModes,
+  ONBOARDING_MODES as SHARED_ONBOARDING_MODES,
+  type OnboardingStepId,
+} from "@shared/onboarding/state";
+import {
   validateAiModeSelection,
   type AiModeSelection,
 } from "../../../../shared/validation/aiModes";
 
-export type OnboardingStepId = "welcome" | "account" | "ai" | "privacy" | "finish";
+export type { OnboardingStepId };
 
 export interface OnboardingStep {
   readonly id: OnboardingStepId;
@@ -62,12 +67,10 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = Object.freeze([
   },
 ]);
 
-export type OnboardingMode = "cloud" | "byok" | "local";
+export type OnboardingMode = (typeof SHARED_ONBOARDING_MODES)[number];
 
 export const ONBOARDING_MODES: readonly OnboardingMode[] = Object.freeze([
-  "cloud",
-  "byok",
-  "local",
+  ...SHARED_ONBOARDING_MODES,
 ]);
 
 export const SETUP_COMPLETE_KEY = "veyra.firstLaunch.setupComplete";
@@ -100,11 +103,7 @@ export interface FinishReadiness {
 
 /** Remove duplicates and unknown values, preserving the canonical order. */
 export function normalizeModes(value: unknown): OnboardingMode[] {
-  if (!Array.isArray(value)) return [];
-  const selected = new Set(value.filter((mode): mode is OnboardingMode =>
-    ONBOARDING_MODES.includes(mode as OnboardingMode),
-  ));
-  return ONBOARDING_MODES.filter((mode) => selected.has(mode));
+  return normalizeOnboardingModes(value);
 }
 
 /**

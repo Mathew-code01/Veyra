@@ -23,6 +23,7 @@ import {
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 type PracticeState = {
   readonly id: string;
@@ -188,9 +189,7 @@ export function QuestionPractice() {
         }
       } catch (cause) {
         setError(
-          cause instanceof Error
-            ? cause.message
-            : "Failed to load practice session.",
+          friendlyErrorMessage(cause, "VEYRA could not load that practice session. Try again."),
         );
       } finally {
         setSessionLoading(false);
@@ -240,7 +239,7 @@ export function QuestionPractice() {
       await refreshRecent();
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Failed to start practice.",
+        friendlyErrorMessage(cause, "VEYRA could not start that practice session. Check your workspace setup and try again."),
       );
     } finally {
       setBusy(false);
@@ -273,7 +272,7 @@ export function QuestionPractice() {
       await refreshRecent();
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Failed to submit answer.",
+        friendlyErrorMessage(cause, "VEYRA could not save your answer. Try again — your response is still in the box."),
       );
     } finally {
       setBusy(false);
@@ -295,7 +294,7 @@ export function QuestionPractice() {
       await load(sessionId);
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Could not update session.",
+        friendlyErrorMessage(cause, "VEYRA could not update the session state. Try again."),
       );
     } finally {
       setBusy(false);
@@ -317,9 +316,7 @@ export function QuestionPractice() {
       await refreshRecent();
     } catch (cause) {
       setError(
-        cause instanceof Error
-          ? cause.message
-          : "Failed to complete practice session.",
+        friendlyErrorMessage(cause, "VEYRA could not complete the session. Try again."),
       );
     } finally {
       setBusy(false);

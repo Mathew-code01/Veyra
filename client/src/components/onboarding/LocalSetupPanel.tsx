@@ -177,7 +177,7 @@ export function LocalSetupPanel({
             Runtime registration does not prove that a model is loaded or fast. No inference benchmark runs during setup. Installing a model is optional and can be skipped.
           </p>
 
-          <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+          <div className="space-y-2">
             {models.length ? models.map((model) => (
               <ModelRow
                 key={model.modelId}

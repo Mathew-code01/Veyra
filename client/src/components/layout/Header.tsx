@@ -8,6 +8,7 @@ import brandMark from "@/assets/veyra-mark.svg";
 import { cn } from "@/lib/cn";
 
 import { getPageMeta } from "./navConfig";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 type DesktopState = "checking" | "connected" | "local" | "offline";
 
@@ -49,7 +50,7 @@ export function Header() {
         throw new Error(result.error?.message ?? "The overlay could not be opened.");
       }
     } catch (cause) {
-      setOverlayError(cause instanceof Error ? cause.message : "The overlay could not be opened.");
+      setOverlayError(friendlyErrorMessage(cause, "The floating overlay could not be opened. Try again."));
     }
   };
 

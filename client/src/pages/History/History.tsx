@@ -1,128 +1,131 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Clock, History as HistoryIcon, RefreshCw } from "lucide-react";
+
 import { PageContainer } from "@/components/layout/PageContainer";
+import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
+import { LoadingState } from "@/components/common/LoadingState";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 export function History() {
   const [sessions, setSessions] = useState<readonly any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-  const api = (window as any).veyra?.practice;
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(undefined);
     try {
-      if (!api?.listSessions) throw new Error("Practice/session listing API unavailable.");
+      const api = window.veyra?.practice;
+      if (!api?.listSessions) {
+        throw new Error("Practice services are unavailable. Open this workspace in VEYRA Desktop.");
+      }
       const res = await api.listSessions({});
       if (!res?.success) throw new Error(res?.error?.message ?? "Failed to list sessions.");
       setSessions(res.data ?? []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load history.");
+    } catch (cause) {
+      setError(
+        friendlyErrorMessage(
+          cause,
+          "VEYRA could not load your session history. Saved sessions were not changed. Try again or open support if this continues.",
+        ),
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   return (
-    <PageContainer>
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <PageContainer className="space-y-5 py-6 sm:py-7">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6B4FE0]">
-            Activity archive
-          </p>
-          <h1 className="mt-1.5 text-[28px] font-bold tracking-tight text-[#182044] sm:text-[32px]">
-            Interview History
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[#4E5A7E]">
-            Persisted practice and live sessions for the active profile. Open a session to review progress and reports where available.
+          <p className="veyra-eyebrow">Activity archive</p>
+          <h1 className="veyra-title mt-1 text-[27px]">Interview history</h1>
+          <p className="veyra-subtitle mt-2 max-w-2xl">
+            Persisted practice and live sessions for the active profile. Open a session to review
+            progress and reports where available.
           </p>
         </div>
         <Button variant="outline" onClick={() => void load()} loading={loading}>
           <RefreshCw size={14} /> Refresh
         </Button>
-      </div>
+      </header>
 
       {error && (
-        <div
-          role="alert"
-          className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        >
-          {error}
-        </div>
+        <ErrorState
+          title="Session history did not load"
+          message={error}
+          onRetry={() => void load()}
+          retryLabel="Reload history"
+        />
       )}
 
-      <Card className="mt-6 border-[#E2E5EF] bg-white shadow-[0_12px_36px_-28px_rgba(24,32,68,0.28)]">
+      <Card>
         <CardContent className="p-5 sm:p-6">
           {loading ? (
-            <div className="space-y-3">
-              {[0, 1, 2].map((idx) => (
-                <div key={idx} className="h-16 animate-pulse rounded-xl bg-[#F4F5FA]" />
-              ))}
-            </div>
+            <LoadingState label="Loading your sessions…" rows={3} />
           ) : sessions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#D5D8E6] bg-[#F8F9FD] p-8 text-center">
-              <div className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-[#ECE9FB] text-[#6B4FE0]">
-                <HistoryIcon size={18} />
-              </div>
-              <p className="mt-3 text-sm font-semibold text-[#182044]">No sessions recorded yet</p>
-              <p className="mt-1 text-xs text-[#4E5A7E]">
-                Start your first practice or live session from{" "}
-                <Link className="font-semibold text-[#6B4FE0] hover:underline" to="/interview/setup">
-                  Interview Setup
+            <EmptyState
+              icon={HistoryIcon}
+              title="No sessions recorded yet"
+              description="Start a practice or live session and its record will appear here for review."
+              action={
+                <Link to="/interview/setup">
+                  <Button size="sm">
+                    Open interview setup <ArrowRight size={14} />
+                  </Button>
                 </Link>
-                .
-              </p>
-            </div>
+              }
+            />
           ) : (
-            <ul className="divide-y divide-[#E2E5EF]">
-              {sessions.map((s: any) => (
+            <ul className="divide-y divide-line">
+              {sessions.map((session: any) => (
                 <li
-                  key={s.id}
+                  key={session.id}
                   className="flex flex-wrap items-center justify-between gap-4 py-4 first:pt-0 last:pb-0"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2.5">
-                      <p className="truncate text-sm font-semibold text-[#182044]">
-                        {s.title ?? s.targetRole ?? s.id}
+                      <p className="truncate text-sm font-semibold text-ink">
+                        {session.title ?? session.targetRole ?? session.id}
                       </p>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                          s.status === "completed"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : s.status === "active"
-                            ? "bg-[#ECE9FB] text-[#5638C4]"
-                            : "bg-slate-100 text-slate-600"
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                          session.status === "completed"
+                            ? "border-success/20 bg-success-surface text-success"
+                            : session.status === "active"
+                              ? "border-brand-line bg-brand-soft text-brand-strong"
+                              : "border-line bg-surface-soft text-ink-soft"
                         }`}
                       >
-                        {s.status ?? "saved"}
+                        {session.status ?? "saved"}
                       </span>
                     </div>
-                    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#4E5A7E]">
+                    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
                       <span className="inline-flex items-center gap-1">
-                        <Clock size={12} className="text-[#8891A9]" />
-                        {s.questionsAnswered ?? 0}/{s.questionCount ?? "?"} answered
+                        <Clock size={12} className="text-ink-faint" />
+                        {session.questionsAnswered ?? 0}/{session.questionCount ?? "?"} answered
                       </span>
-                      <span>·</span>
-                      <span>Role: {s.targetRole ?? "—"}</span>
-                      <span>·</span>
-                      <span>Domain: {s.domain ?? "—"}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Role: {session.targetRole ?? "—"}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Domain: {session.domain ?? "—"}</span>
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Link to={`/practice?sessionId=${encodeURIComponent(s.id)}`}>
+                    <Link to={`/practice?sessionId=${encodeURIComponent(session.id)}`}>
                       <Button size="sm" variant="outline">
                         Open practice
                       </Button>
                     </Link>
-                    <Link to={`/history/${encodeURIComponent(s.id)}`}>
+                    <Link to={`/history/${encodeURIComponent(session.id)}`}>
                       <Button size="sm">
                         Details <ArrowRight size={13} />
                       </Button>

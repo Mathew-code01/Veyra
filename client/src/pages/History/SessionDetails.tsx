@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, FileText, Sparkles } from "lucide-react";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 export function SessionDetails() {
   const { sessionId = "" } = useParams();
@@ -32,7 +33,7 @@ export function SessionDetails() {
           throw new Error("Session APIs unavailable.");
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load session.");
+        if (!cancelled) setError(friendlyErrorMessage(e, "VEYRA could not load this session. Try again."));
       } finally {
         if (!cancelled) setLoading(false);
       }

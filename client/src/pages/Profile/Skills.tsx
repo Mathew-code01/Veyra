@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { Select, SelectItem } from "@/components/ui/Select";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Edit3, Plus, Trash2, Zap } from "lucide-react";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 const SKILL_LEVELS: readonly { value: string; label: string }[] = [
   { value: "beginner", label: "Beginner" },
@@ -42,7 +43,7 @@ export function Skills() {
       if (!list?.success) throw new Error(list?.error?.message ?? "Failed to load skills.");
       setSkills(list.data ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load skills.");
+      setError(friendlyErrorMessage(e, "VEYRA could not load your skills. Try again."));
     } finally {
       setLoading(false);
     }
@@ -69,7 +70,7 @@ export function Skills() {
       setEditingId(null);
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to save skill.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not save that skill. Try again."));
     } finally {
       setSaveBusy(false);
     }
@@ -90,7 +91,7 @@ export function Skills() {
       if (!res?.success) throw new Error(res?.error?.message ?? "Failed to delete skill.");
       await load();
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to delete skill.");
+      setSaveError(friendlyErrorMessage(e, "VEYRA could not remove that skill. Try again."));
     } finally {
       setDeleteBusy(null);
     }

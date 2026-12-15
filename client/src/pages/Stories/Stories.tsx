@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { Star } from "lucide-react";
+import { BookOpenText, RefreshCw, Star } from "lucide-react";
+import { Link } from "react-router-dom";
+
 import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
+import { LoadingState } from "@/components/common/LoadingState";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 export function Stories() {
   const [stories, setStories] = useState<readonly any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -26,98 +32,94 @@ export function Stories() {
       });
       if (!list?.success) throw new Error(list?.error?.message ?? "Failed to load stories.");
       setStories(list.data ?? []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load stories.");
+    } catch (cause) {
+      setError(
+        friendlyErrorMessage(
+          cause,
+          "VEYRA could not load your saved stories. They were not changed. Try again or open support if this continues.",
+        ),
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void load();
-  }, []);
-
-  if (loading) {
-    return (
-      <PageContainer>
-        <div className="flex min-h-[300px] items-center justify-center">
-          <span className="text-sm text-[#777783]">Loading stories…</span>
-        </div>
-      </PageContainer>
-    );
-  }
-
-  if (error) {
-    return (
-      <PageContainer>
-        <div className="py-12 text-center">
-          <h2 className="text-lg font-semibold text-[#292638]">Unable to load stories</h2>
-          <p className="mt-2 text-sm text-[#777783]">{error}</p>
-          <Button className="mt-4" onClick={() => void load()} variant="outline">
-            Try again
-          </Button>
-        </div>
-      </PageContainer>
-    );
-  }
+  }, [load]);
 
   return (
-    <PageContainer>
-      <header className="mb-6 border-b border-[#e7e7ec] pb-5">
-        <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#6B4FE0]">
-          Candidate context
-        </p>
-        <h1 className="mt-1 text-[27px] font-semibold tracking-[-.035em] text-[#292638]">
-          Behavioral Stories
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#777783]">
-          Your STAR story library for behavioral interview answers. Stories stay on this device and
-          are only used when you choose them for a session.
-        </p>
+    <PageContainer className="space-y-5 py-6 sm:py-7">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+        <div>
+          <p className="veyra-eyebrow">Candidate context</p>
+          <h1 className="veyra-title mt-1 text-[27px]">Behavioral stories</h1>
+          <p className="veyra-subtitle mt-2 max-w-2xl">
+            Your STAR story library for behavioral interview answers. Stories stay on this device and
+            are only used when you choose them for a session.
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => void load()} loading={loading}>
+          <RefreshCw size={15} /> Refresh
+        </Button>
       </header>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {stories.length === 0 ? (
-          <div className="col-span-full rounded-[14px] border border-dashed border-[#dcd9e6] bg-[#fafafd] p-10 text-center sm:col-span-2 lg:col-span-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#f0edff] text-[#6352c8]">
-              <Star size={22} />
-            </div>
-            <h3 className="mt-3 text-sm font-semibold text-[#302e3b]">No stories yet</h3>
-            <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-[#777783]">
-              Build your STAR story library to answer behavioral questions with confirmed examples.
-            </p>
-          </div>
-        ) : (
-          stories.map((story) => (
-            <Card key={story.id} className="border-[#e8e6ef] shadow-[0_8px_24px_-22px_rgba(34,29,57,.35)]">
+      {error && (
+        <ErrorState
+          title="Stories did not load"
+          message={error}
+          onRetry={() => void load()}
+          retryLabel="Reload stories"
+        />
+      )}
+
+      {loading && stories.length === 0 ? (
+        <LoadingState label="Loading your stories…" rows={3} />
+      ) : stories.length === 0 ? (
+        <EmptyState
+          icon={Star}
+          title="No stories saved yet"
+          description="Creating stories from this screen is not available in this beta build. Stories already saved to your workspace profile appear here; you can continue preparing from Profile and Documents."
+          action={
+            <Link to="/profile">
+              <Button size="sm" variant="outline">
+                <BookOpenText size={15} /> Open profile
+              </Button>
+            </Link>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {stories.map((story) => (
+            <Card key={story.id} className="veyra-lift">
               <CardContent className="p-4">
-                <div className="flex min-w-0 flex-col gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-[#302e3b]">{story.title}</p>
-                    {story.skills?.length ? (
-                      <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-[#85848f]">
-                        {story.skills.slice(0, 6).map((s: string) => (
-                          <Badge key={s} variant="default">
-                            {s}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : null}
-                    <p className="mt-2 line-clamp-2 text-sm leading-6 text-[#4E5A7E]">
-                      {story.situation}
-                    </p>
-                    {story.result && (
-                      <div className="mt-3 border-t border-[#ecebf0] pt-2 text-sm leading-6 text-[#4E5A7E]">
-                        <span className="font-semibold text-[#85848f]">Result:</span> {story.result}
-                      </div>
-                    )}
+                <p className="text-sm font-semibold text-ink">
+                  {story.title ?? "Untitled story"}
+                </p>
+                {story.skills?.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {story.skills.slice(0, 6).map((skill: string) => (
+                      <Badge key={skill} variant="default">
+                        {skill}
+                      </Badge>
+                    ))}
                   </div>
-                </div>
+                ) : null}
+                {story.situation && (
+                  <p className="mt-2 line-clamp-3 text-xs leading-5 text-ink-soft">
+                    {story.situation}
+                  </p>
+                )}
+                {story.result && (
+                  <div className="mt-3 border-t border-line pt-2 text-xs leading-5 text-ink-soft">
+                    <span className="font-semibold text-ink-faint">Result:</span> {story.result}
+                  </div>
+                )}
               </CardContent>
             </Card>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </PageContainer>
   );
 }

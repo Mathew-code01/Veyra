@@ -8,15 +8,20 @@ interface PageContainerProps {
   className?: string;
 }
 
+/**
+ * Horizontal rhythm for pages rendered inside the single AppShell scroll
+ * region. It deliberately adds no frame, card or scrollbar of its own.
+ */
 export function PageContainer({
   children,
   className = "",
 }: PageContainerProps) {
   return (
-    <main
-      className={`mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 ${className}`}
+    <div
+      data-page-container
+      className={`mx-auto w-full max-w-[1600px] px-5 py-6 sm:px-7 sm:py-7 ${className}`}
     >
       {children}
-    </main>
+    </div>
   );
 }

@@ -28,7 +28,7 @@ const MOBILE_PATHS = ["/", "/practice", "/live", "/history", "/account", "/setti
 
 function navItemClass(active: boolean, collapsed: boolean) {
   return cn(
-    "group relative flex h-10 w-full items-center rounded-[10px] text-[13px] font-medium",
+    "group relative flex h-9 w-full items-center rounded-[10px] text-[13px] font-medium",
     "transition-[background-color,color] duration-150",
     collapsed ? "justify-center px-0" : "gap-3 px-3",
     active
@@ -126,11 +126,11 @@ export function Sidebar() {
           )}
         </div>
 
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-4">
+        <nav className="veyra-scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3">
           {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="mb-4 last:mb-0">
+            <div key={group.label} className="mb-3 last:mb-0">
               {!collapsed && (
-                <p className="mb-1.5 px-2 text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
+                <p className="mb-1 px-2 text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
                   {group.label}
                 </p>
               )}
@@ -166,7 +166,7 @@ export function Sidebar() {
           ))}
         </nav>
 
-        <div className="shrink-0 border-t border-line p-3">
+        <div className="shrink-0 border-t border-line p-2.5">
           <NavLink
             to={SETTINGS_NAV.path}
             title={collapsed ? SETTINGS_NAV.label : SETTINGS_NAV.description}
@@ -181,7 +181,7 @@ export function Sidebar() {
             type="button"
             onClick={() => setCollapsed((current) => !current)}
             className={cn(
-              "mt-1 flex h-9 w-full items-center rounded-[10px] text-[12px] font-medium text-ink-faint",
+              "mt-1 flex h-8 w-full items-center rounded-[10px] text-[12px] font-medium text-ink-faint",
               "transition-colors hover:bg-muted hover:text-ink-soft",
               collapsed ? "justify-center" : "gap-3 px-3",
             )}
@@ -196,7 +196,7 @@ export function Sidebar() {
             to="/account"
             className={cn(
               "mt-2 flex items-center rounded-xl border border-line bg-surface-soft transition-colors hover:border-line-strong",
-              collapsed ? "justify-center p-2" : "gap-2.5 px-2.5 py-2",
+              collapsed ? "justify-center p-2" : "gap-2.5 px-2.5 py-1.5",
             )}
             title={account.email ?? "Account and devices"}
           >

@@ -21,6 +21,7 @@ import {
 
 import { PageContainer } from "@/components/layout/PageContainer";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { friendlyErrorMessage } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
@@ -213,7 +214,7 @@ export function LiveInterview() {
       setAudioSessionId(undefined);
       setAudioStatus("Off. Microphone capture starts only when you press Start microphone.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not start a live session.");
+      setError(friendlyErrorMessage(cause, "VEYRA could not start the live session. Try again from Interview setup."));
       setSessionStatusError();
     } finally {
       setBusy(false);
@@ -254,7 +255,7 @@ export function LiveInterview() {
       await refresh(sessionId);
     } catch (cause) {
       if (requestId === requestCounter.current) {
-        setError(cause instanceof Error ? cause.message : "The question could not be analysed.");
+        setError(friendlyErrorMessage(cause, "VEYRA could not analyse that question. Check your provider setup and try again."));
       }
     } finally {
       if (requestId === requestCounter.current) setBusy(false);
@@ -280,7 +281,7 @@ export function LiveInterview() {
       }
       await refresh(sessionId);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The session state could not be updated.");
+      setError(friendlyErrorMessage(cause, "VEYRA could not update the session state. Try again."));
     }
   };
 
@@ -295,7 +296,7 @@ export function LiveInterview() {
         throw new Error(result.error?.message ?? "The overlay could not be opened.");
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The overlay could not be opened.");
+      setError(friendlyErrorMessage(cause, "The floating overlay could not be opened. Try again."));
     }
   };
 
@@ -322,7 +323,12 @@ export function LiveInterview() {
       }
     } catch (cause) {
       setAudioActive(false);
-      setAudioStatus(cause instanceof Error ? cause.message : "Microphone capture failed.");
+      setAudioStatus(
+        friendlyErrorMessage(
+          cause,
+          "Microphone capture could not start. Check Windows microphone permissions, then try again.",
+        ),
+      );
     }
   };
 
@@ -488,7 +494,7 @@ export function LiveInterview() {
                 </CardHeader>
 
                 <CardContent className="min-h-0 flex-1 p-0">
-                  <div className="max-h-[360px] min-h-[220px] overflow-y-auto px-4 py-3">
+                  <div className="min-h-[220px] px-4 py-3">
                     {entries.length === 0 ? (
                       <div className="grid h-full min-h-[200px] place-items-center rounded-xl border border-dashed border-line bg-surface-soft px-4 text-center">
                         <div>
@@ -614,7 +620,7 @@ export function LiveInterview() {
                   </Badge>
                 )}
               </CardHeader>
-              <CardContent className="max-h-[640px] overflow-y-auto p-4">
+              <CardContent className="p-4">
                 {!guidance ? (
                   <div className="rounded-xl border border-dashed border-line bg-surface-soft p-5 text-center">
                     <Sparkles size={18} className="mx-auto text-ink-faint" />

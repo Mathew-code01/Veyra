@@ -247,7 +247,7 @@ export function Dashboard() {
         <StatusTile
           icon={Sparkles}
           label="Execution mode"
-          value={providers.state === "ready" ? providers.data?.executionMode ?? "Not set" : statusValue(providers)}
+          value={providers.state === "ready" ? formatExecutionMode(providers.data?.executionMode) : statusValue(providers)}
           detail={providers.state === "error" ? providers.error : "Your current AI preference"}
         />
         <StatusTile
@@ -453,6 +453,12 @@ function statusValue(loaded: { state: string; error?: string }): string {
   return "—";
 }
 
+function formatExecutionMode(mode?: string): string {
+  if (!mode) return "Not set";
+  const words = mode.replace(/[_-]+/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function StatusTile({
   icon: Icon,
   label,
@@ -472,7 +478,7 @@ function StatusTile({
         </span>
         <div className="min-w-0">
           <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-ink-faint">{label}</p>
-          <p className="mt-1 truncate text-[15px] font-semibold capitalize text-ink">{value}</p>
+          <p className="mt-1 truncate text-[15px] font-semibold text-ink">{value}</p>
           <p className="mt-1 line-clamp-2 text-xs leading-4 text-ink-faint">{detail}</p>
         </div>
       </CardContent>
