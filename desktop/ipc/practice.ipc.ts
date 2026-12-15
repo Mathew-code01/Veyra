@@ -24,6 +24,8 @@ export interface RegisterPracticeIpcOptions {
   readonly getActiveProfileId: () => string | undefined;
   readonly ipcMain: IpcMain;
   readonly getUpdateRequiredMessage?: () => string | undefined;
+  /** Main-process authorization applied before a session can be created or started. */
+  readonly authorizeStart?: () => void;
 }
 
 export type PracticeSessionResult = Result<PracticeSessionState>;
@@ -40,7 +42,7 @@ function assertRequestObject(value: unknown): Record<string, unknown> {
 }
 
 export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => void {
-  const { practiceEngine, getActiveProfileId, ipcMain, getUpdateRequiredMessage } = options;
+  const { practiceEngine, getActiveProfileId, ipcMain, getUpdateRequiredMessage, authorizeStart } = options;
 
   const requireActiveProfile = (event: IpcMainInvokeEvent): string => {
     if (event.sender.isDestroyed()) {
@@ -67,6 +69,7 @@ export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => 
       const profileId = requireActiveProfile(event);
       const updateRequired = getUpdateRequiredMessage?.();
       if (updateRequired) return { success: false, error: new Error(updateRequired) };
+      authorizeStart?.();
       const input = assertRequestObject(rawInput);
       const targetRole = typeof input.targetRole === "string" ? input.targetRole.trim() : "";
       if (!targetRole || targetRole.length > 160) {

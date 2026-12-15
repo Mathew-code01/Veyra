@@ -901,7 +901,24 @@ export const api: VeyraDesktopAPI = Object.freeze({
       }>,
 
     testNotification: (): Promise<{ readonly success: boolean; readonly error?: string }> =>
-      ipcRenderer.invoke("app:test-notification") as Promise<{ readonly success: boolean; readonly error?: string }>,
+      ipcRenderer.invoke(IPC_CHANNELS.APP_TEST_NOTIFICATION) as Promise<{ readonly success: boolean; readonly error?: string }>,
+
+    getAccess: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.APP_GET_ACCESS) as ReturnType<
+        VeyraDesktopAPI["app"]["getAccess"]
+      >,
+
+    onboarding: Object.freeze({
+      get: () =>
+        ipcRenderer.invoke(IPC_CHANNELS.APP_ONBOARDING_GET) as ReturnType<
+          VeyraDesktopAPI["app"]["onboarding"]["get"]
+        >,
+
+      save: (record: Parameters<VeyraDesktopAPI["app"]["onboarding"]["save"]>[0]) =>
+        ipcRenderer.invoke(IPC_CHANNELS.APP_ONBOARDING_SAVE, record) as ReturnType<
+          VeyraDesktopAPI["app"]["onboarding"]["save"]
+        >,
+    }),
   }),
 
   window: Object.freeze({

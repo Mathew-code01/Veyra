@@ -5,17 +5,38 @@
 // Main-process IPC handlers for application-level platform details and permissions.
 // ============================================================================
 
+import os from "node:os";
+
 import { app, IpcMain, IpcMainInvokeEvent } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
+import type {
+  AppAccessSnapshot,
+  MainAccessFacts,
+} from "../../shared/onboarding/state";
+
+import type { OnboardingStateStore } from "../services/onboarding-store";
 
 import type { OperatingSystem } from "../../shared/types/permissions";
+
+export interface AppIpcOptions {
+  readonly onboardingStore?: OnboardingStateStore;
+  readonly getAccessFacts?: () => MainAccessFacts;
+}
 
 function assertValidIpcSender(event: IpcMainInvokeEvent): void {
   if (event.sender.isDestroyed()) {
     throw new Error("Veyra IPC request rejected: sender is no longer available.");
   }
 }
+
+function assertObject(value: unknown, message: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(message);
+  }
+  return value as Record<string, unknown>;
+}
+
 
 function getOperatingSystem(): OperatingSystem {
   const platform = process.platform;
@@ -24,20 +45,9 @@ function getOperatingSystem(): OperatingSystem {
   return "linux";
 }
 
-function getOSVersion(): string {
-  const platform = process.platform;
-  const release = process.platform === "win32" ? app.getVersion() : process.version;
-  // For Electron apps, we can get more detailed OS info
-  return process.platform === "win32" 
-    ? `Windows ${os.release()}` 
-    : platform === "darwin" 
-      ? `macOS ${os.release()}` 
-      : `Linux ${os.release()}`;
-}
+export function registerAppIpc(ipcMain: IpcMain, options: AppIpcOptions = {}): () => void {
+  const { onboardingStore, getAccessFacts } = options;
 
-const os = require("os");
-
-export function registerAppIpc(ipcMain: IpcMain): () => void {
   // APP_GET_VERSION
   ipcMain.handle(IPC_CHANNELS.APP_GET_VERSION, async (event) => {
     assertValidIpcSender(event);
@@ -145,6 +155,35 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
     }
   });
 
+  // APP_ONBOARDING_GET
+  ipcMain.handle(IPC_CHANNELS.APP_ONBOARDING_GET, async (event) => {
+    assertValidIpcSender(event);
+    return { record: onboardingStore?.read() ?? null };
+  });
+
+  // APP_ONBOARDING_SAVE
+  ipcMain.handle(IPC_CHANNELS.APP_ONBOARDING_SAVE, async (event, raw: unknown) => {
+    assertValidIpcSender(event);
+    assertObject(raw, "Onboarding state must be an object.");
+    if (!onboardingStore) {
+      throw new Error("Onboarding persistence is unavailable in this build.");
+    }
+    return { record: onboardingStore.save(raw) };
+  });
+
+  // APP_GET_ACCESS
+  ipcMain.handle(IPC_CHANNELS.APP_GET_ACCESS, async (event): Promise<AppAccessSnapshot> => {
+    assertValidIpcSender(event);
+    return {
+      onboarding: onboardingStore?.read() ?? null,
+      facts: getAccessFacts?.() ?? {
+        initialized: true,
+        secureStorageAvailable: false,
+        updateRequired: false,
+      },
+    };
+  });
+
   return () => {
     ipcMain.removeHandler(IPC_CHANNELS.APP_GET_VERSION);
     ipcMain.removeHandler(IPC_CHANNELS.APP_GET_PLATFORM);
@@ -153,5 +192,8 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
     ipcMain.removeHandler(IPC_CHANNELS.APP_GET_NOTIFICATION_PERMISSION);
     ipcMain.removeHandler(IPC_CHANNELS.APP_REQUEST_NOTIFICATION_PERMISSION);
     ipcMain.removeHandler(IPC_CHANNELS.APP_TEST_NOTIFICATION);
+    ipcMain.removeHandler(IPC_CHANNELS.APP_GET_ACCESS);
+    ipcMain.removeHandler(IPC_CHANNELS.APP_ONBOARDING_GET);
+    ipcMain.removeHandler(IPC_CHANNELS.APP_ONBOARDING_SAVE);
   };
 }

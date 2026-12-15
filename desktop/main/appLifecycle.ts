@@ -1,6 +1,6 @@
 // desktop/main/appLifecycle.ts
 
-import { app, ipcMain, dialog } from "electron";
+import { app, ipcMain, dialog, safeStorage } from "electron";
 import { join } from "node:path";
 
 import { AIManager } from "../../core/ai/AIManager";
@@ -19,6 +19,11 @@ import type { ModelSystem } from "./ModelSystem";
 
 import { HardwareService } from "../services/ai/HardwareService";
 import { getRequiredUpdateMessage } from "../services/update-policy";
+import { FileOnboardingStateStore, type OnboardingStateStore } from "../services/onboarding-store";
+import {
+  assertFeatureAccess,
+  type ProtectedFeature,
+} from "../security/feature-access";
 
 import { activeProfileService } from "./activeProfile";
 import { initializeActiveProfile } from "./activeProfile";
@@ -186,6 +191,16 @@ let cleanupUpdaterIpc: (() => void) | null = null;
 
 let credentialStore: SecureCredentialStore | null = null;
 
+let onboardingStore: OnboardingStateStore | null = null;
+
+function authorizeSessionStart(feature: ProtectedFeature): void {
+  assertFeatureAccess(feature, {
+    onboarded: onboardingStore?.isComplete() === true,
+    initialized: initialized || databaseHandle !== null,
+    activeProfileId: activeProfileService.getActiveProfile(),
+  });
+}
+
 export async function initializeApplication(): Promise<void> {
   if (initialized) {
     return;
@@ -303,6 +318,9 @@ async function initializeApplicationServices(): Promise<void> {
     filename: databasePath,
     migrationsFolder: join(__dirname, "../../database/migrations"),
   });
+  onboardingStore = new FileOnboardingStateStore(
+    join(app.getPath("userData"), "onboarding-state.json"),
+  );
 
   const profileRepository = new ProfileRepository();
   let localProfiles = profileRepository.list();
@@ -715,6 +733,7 @@ async function initializeApplicationServices(): Promise<void> {
     practiceEngine: practiceSessionEngine,
     getActiveProfileId: () => activeProfileService.getActiveProfile(),
     getUpdateRequiredMessage: () => getRequiredUpdateMessage(app.getVersion()),
+    authorizeStart: () => authorizeSessionStart("practice.start"),
     ipcMain,
   });
   interviewRuntime = new UnifiedInterviewRuntime({
@@ -746,6 +765,7 @@ async function initializeApplicationServices(): Promise<void> {
     runtime: interviewRuntime,
     getActiveProfileId: () => activeProfileService.getActiveProfile(),
     getUpdateRequiredMessage: () => getRequiredUpdateMessage(app.getVersion()),
+    authorizeStart: () => authorizeSessionStart("live.start"),
     ipcMain,
   });
 
@@ -863,7 +883,23 @@ async function initializeApplicationServices(): Promise<void> {
     },
   });
 
-  cleanupAppIpc = registerAppIpc(ipcMain);
+  cleanupAppIpc = registerAppIpc(ipcMain, {
+    onboardingStore: onboardingStore ?? undefined,
+    getAccessFacts: () => {
+      let secureStorageAvailable = false;
+      try {
+        secureStorageAvailable = safeStorage.isEncryptionAvailable();
+      } catch {
+        secureStorageAvailable = false;
+      }
+      return {
+        initialized: initialized || databaseHandle !== null,
+        activeProfileId: activeProfileService.getActiveProfile(),
+        secureStorageAvailable,
+        updateRequired: Boolean(getRequiredUpdateMessage(app.getVersion())),
+      };
+    },
+  });
 
   registerOverlayIpc(ipcMain);
 }

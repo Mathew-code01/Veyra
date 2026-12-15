@@ -28,6 +28,9 @@ export const IPC_CHANNELS = Object.freeze({
   APP_GET_NOTIFICATION_PERMISSION: "app:get-notification-permission",
   APP_REQUEST_NOTIFICATION_PERMISSION: "app:request-notification-permission",
   APP_TEST_NOTIFICATION: "app:test-notification",
+  APP_GET_ACCESS: "app:get-access",
+  APP_ONBOARDING_GET: "app:onboarding-get",
+  APP_ONBOARDING_SAVE: "app:onboarding-save",
 
   // --------------------------------------------------------------------------
   // PLATFORM ACCOUNT

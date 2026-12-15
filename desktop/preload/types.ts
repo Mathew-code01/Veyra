@@ -20,6 +20,11 @@ import type {
 } from "../../shared/types/hardware";
 
 import type {
+  AppAccessSnapshot,
+  OnboardingRecord,
+} from "../../shared/onboarding/state";
+
+import type {
   AIProviderStatusRequest,
   AIProviderStatusResult,
   AIGenerateRequest,
@@ -230,6 +235,15 @@ export interface VeyraAppApi {
   }>;
 
   testNotification(): Promise<{ readonly success: boolean; readonly error?: string }>;
+
+  /** Authoritative main-process setup state and local capability facts. */
+  getAccess(): Promise<AppAccessSnapshot>;
+
+  /** Durable onboarding progress stored by the main process. */
+  readonly onboarding: {
+    get(): Promise<{ readonly record: OnboardingRecord | null }>;
+    save(record: OnboardingRecord): Promise<{ readonly record: OnboardingRecord }>;
+  };
 }
 
 /**
