@@ -36,6 +36,42 @@ describe("startup failure copy", () => {
     expect(output).toContain("C:\\Users\\<user>");
   });
 
+  it("redacts OAuth callback codes, auth headers, API keys and private keys", () => {
+    const input = [
+      "GET https://api.example.test/oauth/callback?code=oauth-code-123&state=state-secret-456&scope=read",
+      "x-api-key: header-key-789",
+      "Cookie: session=cookie-secret-abc; theme=dark",
+      "Set-Cookie: refresh=set-cookie-secret-def; Path=/; HttpOnly",
+      "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+      "AKIAIOSFODNN7EXAMPLE",
+      "https://user:url-password@example.test/path",
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeymaterial\n-----END RSA PRIVATE KEY-----",
+      "client_secret=client-secret-xyz",
+    ].join("\n");
+
+    const output = redactSensitiveText(input);
+
+    for (const secret of [
+      "oauth-code-123",
+      "state-secret-456",
+      "header-key-789",
+      "cookie-secret-abc",
+      "set-cookie-secret-def",
+      "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+      "AKIAIOSFODNN7EXAMPLE",
+      "url-password",
+      "MIIEowIBAAKCAQEAtestkeymaterial",
+      "client-secret-xyz",
+    ]) {
+      expect(output, secret).not.toContain(secret);
+    }
+    expect(output).toContain("scope=read");
+    expect(output).toContain("http");
+    expect(output).toContain("[redacted-private-key]");
+  });
+
   it("caps extremely long technical text", () => {
     const output = redactSensitiveText("x".repeat(5000));
     expect(output.length).toBeLessThanOrEqual(1801);

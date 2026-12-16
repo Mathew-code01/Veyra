@@ -61,10 +61,19 @@ const MAX_TECHNICAL_LENGTH = 1800;
 export function redactSensitiveText(input: string): string {
   let output = input;
   const patterns: Array<[RegExp, string]> = [
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi, "[redacted-private-key]"],
     [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]"],
-    [/sk-[A-Za-z0-9_-]{10,}/g, "[redacted-api-key]"],
     [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, "[redacted-token]"],
-    [/(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)\s*[:=]\s*["']?[^\s"',}]+/gi, "$1=[redacted]"],
+    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[redacted-token]"],
+    [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[redacted-token]"],
+    [/sk-[A-Za-z0-9_-]{10,}/g, "[redacted-api-key]"],
+    [/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[redacted-api-key]"],
+    [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted-api-key]"],
+    [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[redacted-token]"],
+    [/\/\/[^/\s:@]+:[^/\s@]+@/g, "//[redacted]@"],
+    [/([?&](?:code|state|token|access_token|refresh_token|id_token|assertion|session)=)[^&\s#]+/gi, "$1[redacted]"],
+    [/((?:x-api-key|x-auth-token|proxy-authorization|cookie|set-cookie|authorization)\s*:\s*)[^\r\n]+/gi, "$1[redacted]"],
+    [/\b((?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|pwd|state))\s*[:=]\s*["']?[^\s"',}&]+/gi, "$1=[redacted]"],
     [/(authorization)\s*[:=]\s*["']?[^\s"',}]+/gi, "$1=[redacted]"],
     [/C:\\Users\\[^\\\s]+/gi, "C:\\Users\\<user>"],
     [/\/Users\/[^/\s]+/g, "/Users/<user>"],
