@@ -28,6 +28,7 @@
 // ============================================================================
 
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
+import { systemPreferences } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
@@ -104,6 +105,79 @@ function assertRequestObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+type MicrophonePermission = "granted" | "denied" | "prompt" | "unknown";
+
+function mapMicrophonePermission(
+  raw: string | undefined,
+  hasActiveSession: boolean,
+): MicrophonePermission {
+  switch (raw) {
+    case "granted":
+      return "granted";
+    case "denied":
+    case "restricted":
+      return "denied";
+    case "not-determined":
+      return "prompt";
+    default:
+      return hasActiveSession ? "granted" : "unknown";
+  }
+}
+
+function readMicrophonePermission(
+  hasActiveSession: boolean,
+): MicrophonePermission {
+  try {
+    const raw = systemPreferences?.getMediaAccessStatus?.("microphone");
+    return mapMicrophonePermission(raw, hasActiveSession);
+  } catch {
+    return mapMicrophonePermission(undefined, hasActiveSession);
+  }
+}
+
+function isValidAudioSessionId(id: string): boolean {
+  if (!id || id.length > 128) return false;
+  for (const character of id) {
+    const code = character.charCodeAt(0);
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
+
+function parseAudioFormat(input: unknown): {
+  sampleRate?: number;
+  channels?: number;
+  sampleFormat?: AudioFormat["sampleFormat"];
+  bitDepth?: AudioFormat["bitDepth"];
+} {
+  const format = assertRequestObject(input);
+  const sampleRate =
+    typeof format.sampleRate === "number" &&
+    Number.isInteger(format.sampleRate) &&
+    format.sampleRate >= 8_000 &&
+    format.sampleRate <= 192_000
+      ? format.sampleRate
+      : undefined;
+  const channels =
+    typeof format.channels === "number" &&
+    Number.isInteger(format.channels) &&
+    format.channels >= 1 &&
+    format.channels <= 8
+      ? format.channels
+      : undefined;
+  const sampleFormats = ["pcm_s16le", "pcm_f32le", "wav", "opus", "webm"] as const;
+  const sampleFormat =
+    typeof format.sampleFormat === "string" &&
+    (sampleFormats as readonly string[]).includes(format.sampleFormat)
+      ? (format.sampleFormat as AudioFormat["sampleFormat"])
+      : undefined;
+  const bitDepth =
+    format.bitDepth === 16 || format.bitDepth === 24 || format.bitDepth === 32
+      ? format.bitDepth
+      : undefined;
+  return { sampleRate, channels, sampleFormat, bitDepth };
+}
+
 export function registerAudioIpc(
   options: RegisterAudioIpcOptions,
 ): () => void {
@@ -123,10 +197,11 @@ export function registerAudioIpc(
    * dedicated desktop capture bridge.
    */
   const devicesHandler = async (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     _request?: AudioListDevicesRequest,
   ): Promise<AudioListDevicesResult> => {
     try {
+      assertValidIpcSender(event);
       return {
         success: true,
         data: {
@@ -154,12 +229,12 @@ export function registerAudioIpc(
    * "unknown" unless an active capture session exists.
    */
   const permissionStatusHandler = async (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     _request?: AudioPermissionRequest,
   ): Promise<AudioPermissionResult> => {
     try {
-      const permission: "granted" | "denied" | "prompt" | "unknown" =
-        sessions.size > 0 ? "granted" : "unknown";
+      assertValidIpcSender(event);
+      const permission = readMicrophonePermission(sessions.size > 0);
 
       return {
         success: true,
@@ -199,17 +274,24 @@ export function registerAudioIpc(
     assertValidIpcSender(event);
 
     try {
-      // In the main process, we cannot directly prompt for microphone
-      // permission. We report the current state so the renderer can
-      // initiate its own getUserMedia flow through the preload boundary.
-      const permission: "granted" | "denied" | "prompt" | "unknown" =
-        sessions.size > 0 ? "granted" : "prompt";
-
+      // macOS exposes a native prompt API; other platforms prompt through the
+      // renderer's getUserMedia flow. Always report the OS-backed state.
+      if (
+        process.platform === "darwin" &&
+        typeof systemPreferences?.askForMediaAccess === "function"
+      ) {
+        try {
+          await systemPreferences.askForMediaAccess("microphone");
+        } catch {
+          // Fall through to the actual permission status.
+        }
+      }
+      const current = readMicrophonePermission(sessions.size > 0);
       return {
         success: true,
         data: {
           permission: {
-            microphone: permission,
+            microphone: current === "unknown" ? "prompt" : current,
           },
         },
       };
@@ -240,10 +322,17 @@ export function registerAudioIpc(
 
     const input = assertRequestObject(request);
 
-    const sessionId =
-      typeof input.sessionId === "string" && input.sessionId.trim()
-        ? input.sessionId.trim()
-        : `audio-${Date.now()}`;
+    if (input.sessionId !== undefined && typeof input.sessionId !== "string") {
+      return { success: false, error: new Error("Audio session ID must be a string.") };
+    }
+    const providedId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+    if (providedId && !isValidAudioSessionId(providedId)) {
+      return { success: false, error: new Error("Audio session ID is invalid.") };
+    }
+    const sessionId = providedId || `audio-${Date.now()}`;
+    const format = parseAudioFormat(input.format);
+    const deviceId =
+      typeof input.deviceId === "string" ? input.deviceId.trim().slice(0, 200) || undefined : undefined;
 
     try {
       if (sessions.has(sessionId)) {
@@ -256,13 +345,12 @@ export function registerAudioIpc(
       }
 
       const capture = new DesktopAudioCapture({
-        sampleRate: (input.format as AudioFormat | undefined)?.sampleRate,
-        channels: (input.format as AudioFormat | undefined)?.channels,
-        sampleFormat:
-          (input.format as AudioFormat | undefined)?.sampleFormat,
-        bitDepth: (input.format as AudioFormat | undefined)?.bitDepth,
+        sampleRate: format.sampleRate,
+        channels: format.channels,
+        sampleFormat: format.sampleFormat,
+        bitDepth: format.bitDepth,
         chunkDurationMs: undefined,
-        deviceId: (input.deviceId as string | undefined)?.trim() || undefined,
+        deviceId,
       });
 
       const chunkUnsubscribe = capture.onChunk(
@@ -292,7 +380,7 @@ export function registerAudioIpc(
           session: {
             sessionId,
             active: true,
-            deviceId: ((input.deviceId as string | undefined)?.trim() || null),
+            deviceId: deviceId ?? null,
             startedAt: new Date().toISOString(),
             stoppedAt: null,
             format: capture.getFormat(),
@@ -546,19 +634,22 @@ export function registerAudioIpc(
 
   ipcMain.handle(IPC_CHANNELS.AUDIO_METRICS, metricsHandler);
 
-  ipcMain.handle(IPC_CHANNELS.AUDIO_TRANSCRIPT_PARTIAL, async () => {
+  const unavailableTranscriptEventHandler = async (event: IpcMainInvokeEvent) => {
+    try {
+      assertValidIpcSender(event);
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error : new Error("Veyra IPC request rejected."),
+      };
+    }
     return {
       success: false,
-      error: new Error("Partial transcript events are streamed, not queried."),
+      error: new Error("Transcript events are streamed, not queried."),
     };
-  });
-
-  ipcMain.handle(IPC_CHANNELS.AUDIO_TRANSCRIPT_FINAL, async () => {
-    return {
-      success: false,
-      error: new Error("Final transcript events are streamed, not queried."),
-    };
-  });
+  };
+  ipcMain.handle(IPC_CHANNELS.AUDIO_TRANSCRIPT_PARTIAL, unavailableTranscriptEventHandler);
+  ipcMain.handle(IPC_CHANNELS.AUDIO_TRANSCRIPT_FINAL, unavailableTranscriptEventHandler);
 
   // ==========================================================================
   // CLEANUP

@@ -2,6 +2,18 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 import type { IpcMain } from "electron";
 
+const electronMocks = vi.hoisted(() => ({
+  getMediaAccessStatus: vi.fn<(mediaType: string) => string | undefined>(),
+  askForMediaAccess: vi.fn(async (_mediaType: string) => true),
+}));
+
+vi.mock("electron", () => ({
+  systemPreferences: {
+    getMediaAccessStatus: electronMocks.getMediaAccessStatus,
+    askForMediaAccess: electronMocks.askForMediaAccess,
+  },
+}));
+
 import { IPC_CHANNELS } from "../../../shared/constants/events";
 
 import { registerAudioIpc } from "../../../desktop/ipc/audio.ipc";
@@ -41,6 +53,9 @@ describe("Audio IPC", () => {
   let unregister: (() => void) | undefined;
 
   beforeEach(() => {
+    electronMocks.getMediaAccessStatus.mockReset();
+    electronMocks.getMediaAccessStatus.mockReturnValue(undefined);
+    electronMocks.askForMediaAccess.mockClear();
     ipcMain = makeIpcMain();
     unregister = registerAudioIpc({ ipcMain });
     handlers = handlerMap(ipcMain);
@@ -135,5 +150,109 @@ describe("Audio IPC", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("maps OS microphone permission states instead of guessing from sessions", async () => {
+    const status = handlers.get(
+      IPC_CHANNELS.AUDIO_PERMISSION_STATUS,
+    ) as (...args: unknown[]) => Promise<{ success: boolean; data?: { permission: { microphone: string } } }>;
+
+    for (const [raw, expected] of [
+      ["granted", "granted"],
+      ["denied", "denied"],
+      ["restricted", "denied"],
+      ["not-determined", "prompt"],
+      ["unknown", "unknown"],
+      [undefined, "unknown"],
+    ] as const) {
+      electronMocks.getMediaAccessStatus.mockReturnValue(raw);
+      const result = await status(makeEvent());
+      expect(result.success).toBe(true);
+      expect(result.data?.permission.microphone, String(raw)).toBe(expected);
+    }
+    expect(electronMocks.getMediaAccessStatus).toHaveBeenCalledWith("microphone");
+
+    electronMocks.getMediaAccessStatus.mockImplementation(() => {
+      throw new Error("unsupported platform");
+    });
+    expect((await status(makeEvent())).data?.permission.microphone).toBe("unknown");
+  });
+
+  it("reports denied or pending states from requestPermission and only prompts on macOS", async () => {
+    const request = handlers.get(
+      IPC_CHANNELS.AUDIO_PERMISSION_REQUEST,
+    ) as (...args: unknown[]) => Promise<{ success: boolean; data?: { permission: { microphone: string } } }>;
+
+    electronMocks.getMediaAccessStatus.mockReturnValue("denied");
+    expect((await request(makeEvent())).data?.permission.microphone).toBe("denied");
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+
+    electronMocks.getMediaAccessStatus.mockReturnValue("not-determined");
+    expect((await request(makeEvent())).data?.permission.microphone).toBe("prompt");
+
+    electronMocks.getMediaAccessStatus.mockReturnValue(undefined);
+    expect((await request(makeEvent())).data?.permission.microphone).toBe("prompt");
+
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    try {
+      Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+      electronMocks.getMediaAccessStatus.mockReturnValue("granted");
+      const result = await request(makeEvent());
+      expect(electronMocks.askForMediaAccess).toHaveBeenCalledWith("microphone");
+      expect(result.data?.permission.microphone).toBe("granted");
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform);
+    }
+  });
+
+  it("rejects destroyed senders on every audio handler", async () => {
+    const destroyed = makeEvent(true);
+    for (const [channel, payload] of [
+      [IPC_CHANNELS.AUDIO_DEVICES_LIST, undefined],
+      [IPC_CHANNELS.AUDIO_PERMISSION_STATUS, undefined],
+      [IPC_CHANNELS.AUDIO_PERMISSION_REQUEST, undefined],
+      [IPC_CHANNELS.AUDIO_SESSION_START, { sessionId: "s1" }],
+      [IPC_CHANNELS.AUDIO_SESSION_STOP, { sessionId: "s1" }],
+      [IPC_CHANNELS.AUDIO_SESSION_STATE, { sessionId: "s1" }],
+      [IPC_CHANNELS.AUDIO_TRANSCRIPT_STATE, { sessionId: "s1" }],
+      [IPC_CHANNELS.AUDIO_METRICS, { sessionId: "s1" }],
+      [IPC_CHANNELS.AUDIO_TRANSCRIPT_PARTIAL, undefined],
+      [IPC_CHANNELS.AUDIO_TRANSCRIPT_FINAL, undefined],
+    ] as const) {
+      const handler = handlers.get(channel) as (...args: unknown[]) => Promise<Record<string, unknown>>;
+      if (
+        channel === IPC_CHANNELS.AUDIO_SESSION_START ||
+        channel === IPC_CHANNELS.AUDIO_SESSION_STOP ||
+        channel === IPC_CHANNELS.AUDIO_SESSION_STATE ||
+        channel === IPC_CHANNELS.AUDIO_TRANSCRIPT_STATE ||
+        channel === IPC_CHANNELS.AUDIO_METRICS ||
+        channel === IPC_CHANNELS.AUDIO_PERMISSION_REQUEST
+      ) {
+        await expect(handler(destroyed, payload), channel).rejects.toThrow(/sender is no longer available/);
+      } else {
+        const result = await handler(destroyed, payload);
+        expect(result.success, channel).toBe(false);
+        expect(String((result.error as Error).message), channel).toMatch(/sender is no longer available/);
+      }
+    }
+  });
+
+  it("validates audio session identifiers and ignores malformed format input", async () => {
+    const start = handlers.get(
+      IPC_CHANNELS.AUDIO_SESSION_START,
+    ) as (...args: unknown[]) => Promise<{ success: boolean; error?: Error }>;
+
+    for (const sessionId of [
+      42,
+      "",
+      "x".repeat(129),
+      "bad\u0000id",
+      "bad\nid",
+    ]) {
+      const result = await start(makeEvent(), { sessionId, format: { sampleRate: "bogus" } });
+      expect(result.success, String(sessionId)).toBe(false);
+      expect(result.error).toBeInstanceOf(Error);
+    }
+    expect(electronMocks.getMediaAccessStatus).not.toHaveBeenCalled();
   });
 });
