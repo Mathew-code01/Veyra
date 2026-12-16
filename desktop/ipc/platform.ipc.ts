@@ -34,6 +34,40 @@ interface PlatformIpcOptions {
   credentialStore: SecureCredentialStore;
   baseUrl?: string;
   websiteUrl?: string;
+  /**
+   * Delay between desktop-auth status polls. Exposed so automated tests can
+   * exercise the full flow without waiting on production timings.
+   */
+  pollIntervalMs?: number;
+}
+
+function errorStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" ? status : undefined;
+}
+
+/**
+ * A 401/403 from the Platform is authoritative: the refresh token is no longer
+ * usable. Anything else (timeouts, 5xx, DNS) is treated as transient so a
+ * flaky network never destroys a valid local session.
+ */
+function isDefinitiveAuthFailure(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === 401 || status === 403;
+}
+
+/**
+ * Turn a Platform `expiresIn` value into an absolute expiry. Invalid values
+ * are treated as already expired so the refresh path runs instead of producing
+ * `NaN` timestamps that silently disable refresh forever.
+ */
+function expiryFromNow(expiresIn: unknown): number {
+  const seconds =
+    typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0
+      ? expiresIn
+      : 0;
+  return Date.now() + seconds * 1000;
 }
 
 function configuredWebsiteUrl(value?: string): string {
@@ -84,7 +118,11 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
   const baseUrl = configuredBaseUrl(options.baseUrl);
   const websiteUrl = configuredWebsiteUrl(options.websiteUrl);
   const store = options.credentialStore;
+  const pollIntervalMs = Math.max(50, Math.floor(options.pollIntervalMs ?? 1_500));
   let cancelBrowserAuth: (() => void) | undefined;
+  let browserSignInInFlight: Promise<unknown> | undefined;
+  let refreshInFlight: Promise<StoredSession> | undefined;
+  let installationIdInFlight: Promise<string> | undefined;
 
   const readStored = async (): Promise<StoredSession | undefined> => {
     const encoded = await store.getDecryptedCredential(SESSION_PROFILE, SESSION_PROVIDER);
@@ -122,29 +160,80 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
   };
 
   const installationId = async (): Promise<string> => {
-    const existing = await store.getDecryptedCredential(SESSION_PROFILE, INSTALLATION_PROVIDER);
-    if (existing) return existing;
-    const generated = randomUUID();
-    await store.storeCredential(SESSION_PROFILE, INSTALLATION_PROVIDER, generated);
-    return generated;
+    if (!installationIdInFlight) {
+      installationIdInFlight = (async () => {
+        const existing = await store.getDecryptedCredential(SESSION_PROFILE, INSTALLATION_PROVIDER);
+        if (existing) return existing;
+        const generated = randomUUID();
+        await store.storeCredential(SESSION_PROFILE, INSTALLATION_PROVIDER, generated);
+        return generated;
+      })().finally(() => {
+        installationIdInFlight = undefined;
+      });
+    }
+    return installationIdInFlight;
   };
 
   const refreshIfNeeded = async (session: StoredSession): Promise<StoredSession> => {
     if (session.expiresAt > Date.now() + 60_000) return session;
-    const refreshed = await request<{
-      accessToken: string; refreshToken: string; expiresIn: number;
-    }>('/api/v1/auth/refresh', {
-      method: 'POST',
-      body: JSON.stringify({ refreshToken: session.refreshToken }),
-    });
-    const next = {
-      ...session,
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken,
-      expiresAt: Date.now() + Math.max(0, refreshed.expiresIn) * 1000,
-    };
-    await writeStored(next);
-    return next;
+
+    /*
+     * Refresh tokens rotate on the Platform. Two concurrent requests must not
+     * both spend the same refresh token, otherwise the loser is signed out.
+     * All callers therefore share a single in-flight refresh.
+     */
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        // Another caller may already have refreshed while this one queued.
+        const current = (await readStored()) ?? session;
+        if (current.expiresAt > Date.now() + 60_000) return current;
+
+        let refreshed: {
+          accessToken: string;
+          refreshToken: string;
+          expiresIn: number;
+        };
+        try {
+          refreshed = await request<{
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+          }>("/api/v1/auth/refresh", {
+            method: "POST",
+            body: JSON.stringify({ refreshToken: current.refreshToken }),
+          });
+        } catch (error) {
+          if (isDefinitiveAuthFailure(error)) {
+            // The stored session can never work again. Remove only the session
+            // envelope; BYOK credentials and the installation id stay intact.
+            store.deleteCredential(SESSION_PROFILE, SESSION_PROVIDER);
+            throw new Error(
+              "Your VEYRA session expired. Sign in again to continue.",
+            );
+          }
+          throw error;
+        }
+
+        if (!refreshed.accessToken || !refreshed.refreshToken) {
+          throw new Error(
+            "Platform did not return a refreshed session. Sign in again.",
+          );
+        }
+
+        const next: StoredSession = {
+          ...current,
+          accessToken: refreshed.accessToken,
+          refreshToken: refreshed.refreshToken,
+          expiresAt: expiryFromNow(refreshed.expiresIn),
+        };
+        await writeStored(next);
+        return next;
+      })().finally(() => {
+        refreshInFlight = undefined;
+      });
+    }
+
+    return refreshInFlight;
   };
 
   const getState = async () => {
@@ -170,7 +259,7 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
     const session: StoredSession = {
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
-      expiresAt: Date.now() + Math.max(0, result.expiresIn) * 1000,
+      expiresAt: expiryFromNow(result.expiresIn),
       user: safeUser(result.user),
       installationId: await installationId(),
     };
@@ -180,63 +269,120 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
 
   const browserSignIn = async () => {
     if (!store.isSecureStorageAvailable()) throw new Error('OS-backed secure storage is unavailable; sign-in is disabled to protect your session.');
-    const transactionId = randomUUID();
-    const pollSecret = randomBytes(32).toString('base64url');
-    const pair = generateKeyPairSync('x25519');
-    const privateKey = pair.privateKey.export({ format: 'der', type: 'pkcs8' });
-    const devicePublicKey = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
-    const created = await request<{ transactionId: string; expiresAt: string }>('/api/v1/auth/desktop/transactions', {
-      method: 'POST', body: JSON.stringify({ devicePublicKey, pollSecret }),
-    });
-    const authUrl = new URL('/desktop-auth', websiteUrl);
-    authUrl.searchParams.set('transactionId', created.transactionId);
-    await shell.openExternal(authUrl.toString());
-    const deadline = Math.min(Date.parse(created.expiresAt), Date.now() + 10 * 60_000);
-    let cancelled = false;
-    cancelBrowserAuth = () => { cancelled = true; };
-    try {
-      while (Date.now() < deadline) {
-        if (cancelled) throw new Error('Sign-in was cancelled. You can try again at any time.');
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        const status = await request<{ status: string }>(`/api/v1/auth/desktop/transactions/${created.transactionId}/status`, {
-          headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret },
-        });
-        if (status.status === 'cancelled') throw new Error('Sign-in was cancelled in the browser.');
-        if (status.status === 'expired') throw new Error('This sign-in request expired. Please try again.');
-        if (status.status !== 'authorized') continue;
-        const exchanged = await request<{ sessionEnvelope: { version: 1; ephemeralPublicKey: string; iv: string; tag: string; ciphertext: string } }>(
-          `/api/v1/auth/desktop/transactions/${created.transactionId}/exchange`,
-          { method: 'POST', headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret } },
-        );
-        const envelope = exchanged.sessionEnvelope;
-        if (envelope.version !== 1) throw new Error('Unsupported Desktop sign-in response.');
-        const ephemeral = createPublicKey({ key: Buffer.from(envelope.ephemeralPublicKey, 'base64url'), format: 'der', type: 'spki' });
-        const shared = diffieHellman({ privateKey: createPrivateKey({ key: privateKey, format: 'der', type: 'pkcs8' }), publicKey: ephemeral });
-        const key = Buffer.from(hkdfSync('sha256', shared, Buffer.from(created.transactionId), Buffer.from('veyra-desktop-session-v1'), 32));
-        const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv, 'base64url'));
-        decipher.setAuthTag(Buffer.from(envelope.tag, 'base64url'));
-        const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64url')), decipher.final()]).toString('utf8');
-        const payload = JSON.parse(plaintext) as { accessToken: string; refreshToken: string; expiresAt: number; user: unknown };
-        if (!payload.accessToken || !payload.refreshToken || payload.expiresAt <= Date.now()) throw new Error('The browser sign-in session expired. Start again.');
-        const identity = await request<{ profile: { id: string; email: string } }>('/api/v1/auth/me', {}, payload.accessToken);
-        const claimed = payload.user && typeof payload.user === 'object' ? payload.user as Record<string, unknown> : {};
-        const user = safeUser({ ...identity.profile, emailConfirmed: claimed.emailConfirmed === true });
-        const session: StoredSession = {
-          accessToken: payload.accessToken, refreshToken: payload.refreshToken, expiresAt: payload.expiresAt,
-          user, installationId: await installationId(),
+    /*
+     * Only one browser transaction may be open at a time. A second attempt
+     * would otherwise overwrite the cancel handle and leak the first
+     * transaction until it expires.
+     */
+    if (browserSignInInFlight) throw new Error('A browser sign-in is already in progress. Finish or cancel it first.');
+
+    const run = (async () => {
+      const transactionId = randomUUID();
+      const pollSecret = randomBytes(32).toString('base64url');
+      const pair = generateKeyPairSync('x25519');
+      const privateKey = pair.privateKey.export({ format: 'der', type: 'pkcs8' });
+      const devicePublicKey = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
+      const created = await request<{ transactionId: string; expiresAt: string }>('/api/v1/auth/desktop/transactions', {
+        method: 'POST', body: JSON.stringify({ devicePublicKey, pollSecret }),
+      });
+      if (!created.transactionId) throw new Error('Platform did not create a desktop sign-in transaction.');
+      const parsedDeadline = Date.parse(created.expiresAt);
+      const deadline = Math.min(
+        Number.isFinite(parsedDeadline) ? parsedDeadline : Number.POSITIVE_INFINITY,
+        Date.now() + 10 * 60_000,
+      );
+      let cancelled = false;
+      cancelBrowserAuth = () => { cancelled = true; };
+      try {
+        const authUrl = new URL('/desktop-auth', websiteUrl);
+        authUrl.searchParams.set('transactionId', created.transactionId);
+        await shell.openExternal(authUrl.toString());
+
+        const sleep = () => new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+
+        /*
+         * Transient network errors while polling must not abandon a sign-in
+         * that the user already completed in the browser. Only explicit
+         * cancel/expiry, a missing transaction, or an auth failure ends the
+         * loop early.
+         */
+        const pollStatus = async (): Promise<{ status: string } | null> => {
+          try {
+            return await request<{ status: string }>(`/api/v1/auth/desktop/transactions/${created.transactionId}/status`, {
+              headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret },
+            });
+          } catch (error) {
+            const status = errorStatus(error);
+            if (isDefinitiveAuthFailure(error) || status === 404 || status === 410) throw error;
+            return null;
+          }
         };
-        await writeStored(session);
-        const registered = await registerDevice();
-        const account = await refreshAccount();
-        if (account.authorization !== 'authorized') throw new Error(account.authorization === 'revoked' ? 'This Desktop device has been revoked. Remove it from your Website account and register again.' : 'This device is not yet authorized by VEYRA Platform. Try again or check your device limit.');
-        return { authenticated: true as const, user, deviceId: registered.deviceId };
+
+        const exchange = async () => {
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            if (attempt > 0) await sleep();
+            try {
+              return await request<{ sessionEnvelope: { version: 1; ephemeralPublicKey: string; iv: string; tag: string; ciphertext: string } }>(
+                `/api/v1/auth/desktop/transactions/${created.transactionId}/exchange`,
+                { method: 'POST', headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret } },
+              );
+            } catch (error) {
+              lastError = error;
+              if (isDefinitiveAuthFailure(error) || errorStatus(error) === 404 || errorStatus(error) === 410) throw error;
+            }
+          }
+          throw lastError;
+        };
+
+        while (Date.now() < deadline) {
+          if (cancelled) throw new Error('Sign-in was cancelled. You can try again at any time.');
+          await sleep();
+          if (cancelled) throw new Error('Sign-in was cancelled. You can try again at any time.');
+          const status = await pollStatus();
+          if (!status) continue;
+          if (status.status === 'cancelled') throw new Error('Sign-in was cancelled in the browser.');
+          if (status.status === 'expired') throw new Error('This sign-in request expired. Please try again.');
+          if (status.status !== 'authorized') continue;
+
+          const exchanged = await exchange();
+          const envelope = exchanged.sessionEnvelope;
+          if (!envelope || envelope.version !== 1) throw new Error('Unsupported Desktop sign-in response.');
+          const ephemeral = createPublicKey({ key: Buffer.from(envelope.ephemeralPublicKey, 'base64url'), format: 'der', type: 'spki' });
+          const shared = diffieHellman({ privateKey: createPrivateKey({ key: privateKey, format: 'der', type: 'pkcs8' }), publicKey: ephemeral });
+          const key = Buffer.from(hkdfSync('sha256', shared, Buffer.from(created.transactionId), Buffer.from('veyra-desktop-session-v1'), 32));
+          const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv, 'base64url'));
+          decipher.setAuthTag(Buffer.from(envelope.tag, 'base64url'));
+          const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64url')), decipher.final()]).toString('utf8');
+          const payload = JSON.parse(plaintext) as { accessToken: string; refreshToken: string; expiresAt: number; user: unknown };
+          if (!payload.accessToken || !payload.refreshToken || !(payload.expiresAt > Date.now())) throw new Error('The browser sign-in session expired. Start again.');
+          const identity = await request<{ profile: { id: string; email: string } }>('/api/v1/auth/me', {}, payload.accessToken);
+          const claimed = payload.user && typeof payload.user === 'object' ? payload.user as Record<string, unknown> : {};
+          const user = safeUser({ ...identity.profile, emailConfirmed: claimed.emailConfirmed === true });
+          const session: StoredSession = {
+            accessToken: payload.accessToken, refreshToken: payload.refreshToken, expiresAt: payload.expiresAt,
+            user, installationId: await installationId(),
+          };
+          await writeStored(session);
+          const registered = await registerDevice();
+          const account = await refreshAccount();
+          if (account.authorization !== 'authorized') throw new Error(account.authorization === 'revoked' ? 'This Desktop device has been revoked. Remove it from your Website account and register again.' : 'This device is not yet authorized by VEYRA Platform. Try again or check your device limit.');
+          return { authenticated: true as const, user, deviceId: registered.deviceId };
+        }
+        throw new Error('Sign-in timed out. Return to VEYRA Desktop and try again.');
+      } catch (error) {
+        try { await request(`/api/v1/auth/desktop/transactions/${created.transactionId}`, { method: 'DELETE', headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret } }); } catch { /* transaction expires automatically */ }
+        throw error;
+      } finally {
+        cancelBrowserAuth = undefined;
       }
-      throw new Error('Sign-in timed out. Return to VEYRA Desktop and try again.');
-    } catch (error) {
-      try { await request(`/api/v1/auth/desktop/transactions/${created.transactionId}`, { method: 'DELETE', headers: { 'X-Desktop-Auth-Poll-Secret': pollSecret } }); } catch { /* transaction expires automatically */ }
-      throw error;
+    })();
+
+    browserSignInInFlight = run;
+    try {
+      return await run;
     } finally {
-      cancelBrowserAuth = undefined;
+      if (browserSignInInFlight === run) browserSignInInFlight = undefined;
     }
   };
 
@@ -247,6 +393,11 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
         const current = await refreshIfNeeded(session);
         await request('/api/v1/auth/logout', { method: 'POST' }, current.accessToken);
       }
+    } catch {
+      /*
+       * Revoking server-side is best effort. A network outage or an expired
+       * token must never trap the user in a signed-in state locally.
+       */
     } finally {
       store.deleteCredential(SESSION_PROFILE, SESSION_PROVIDER);
     }
@@ -303,9 +454,25 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
     const subscription = data.subscription.subscription ?? null;
     const allowance = data.allowance;
     const modes = data.aiModes.modes ?? null;
+    const profileRecord = data.profile.profile as Record<string, unknown> | undefined;
+    /*
+     * `/auth/me` is optional for rendering the account. When it is unavailable
+     * (transient gateway error, older Platform) fall back to the identity
+     * captured at sign-in instead of failing the whole account load.
+     */
+    const user =
+      profileRecord &&
+      typeof profileRecord.id === "string" &&
+      typeof profileRecord.email === "string"
+        ? safeUser({
+            id: profileRecord.id,
+            email: profileRecord.email,
+            emailConfirmed: session.user.emailConfirmed,
+          })
+        : session.user;
     return {
-      user: safeUser({ id: data.profile.profile?.id, email: data.profile.profile?.email, emailConfirmed: session.user.emailConfirmed }),
-      profile: data.profile.profile,
+      user,
+      profile: data.profile.profile ?? { id: session.user.id, email: session.user.email },
       devices: devices.devices ?? [],
       currentDevice: ownDevice ?? null,
       entitlements: data.entitlements.entitlements ?? [],
