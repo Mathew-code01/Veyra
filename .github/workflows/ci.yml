@@ -97,8 +97,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm run build:icons
+      - name: Build renderer, Electron main process and platform icons
+        run: npm run build
       - name: Package Windows (NSIS + Portable)
         run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
         env:
@@ -138,6 +138,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  e2e-windows:
+    name: Electron startup smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build renderer, Electron main process and platform icons
+        run: npm run build
+      - name: Run the Electron startup smoke tests
+        run: npx playwright test
+        env:
+          VEYRA_E2E: "1"
+      - name: Upload startup screenshots and failure traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-e2e-${{ github.sha }}
+          path: |
+            reports/e2e
+            test-results/e2e
+          if-no-files-found: warn
+          retention-days: 7
+
   build-macos:
     name: Build macOS (DMG + ZIP)
     runs-on: macos-latest
@@ -149,8 +177,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm run build:icons
+      - name: Build renderer, Electron main process and platform icons
+        run: npm run build
       - name: Package macOS (DMG + ZIP)
         shell: bash
         run: |
@@ -217,8 +245,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-common rpm
       - run: npm ci
-      - run: npm run build
-      - run: npm run build:icons
+      - name: Build renderer, Electron main process and platform icons
+        run: npm run build
       - name: Package Linux
         run: npx electron-builder --linux --x64 --config electron-builder.yml --publish never
         env:
