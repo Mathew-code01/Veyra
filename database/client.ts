@@ -1,8 +1,14 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import * as schema from "./schema";
 
 export interface DatabaseHandle {
@@ -41,18 +47,57 @@ export function createDatabase(options: DatabaseOptions = {}): DatabaseHandle {
   const filename = resolveDatabasePath(options.filename);
   mkdirSync(dirname(filename), { recursive: true });
 
-  const sqlite = new Database(filename, {
-    readonly: options.readonly ?? false,
-    fileMustExist: options.readonly ?? false,
-  });
-
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.pragma("busy_timeout = 5000");
-  sqlite.pragma("synchronous = NORMAL");
-  sqlite.pragma("temp_store = MEMORY");
+  let sqlite: Database.Database;
+  try {
+    sqlite = new Database(filename, {
+      readonly: options.readonly ?? false,
+      fileMustExist: options.readonly ?? false,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Veyra could not open the database file "${filename}" (${reason}). The file was left untouched; restore it from a backup or move it aside before retrying.`,
+      { cause: error },
+    );
+  }
 
   try {
+    let pragmaFailure: unknown;
+    try {
+      sqlite.pragma("journal_mode = WAL");
+      sqlite.pragma("foreign_keys = ON");
+      sqlite.pragma("busy_timeout = 5000");
+      sqlite.pragma("synchronous = NORMAL");
+      sqlite.pragma("temp_store = MEMORY");
+
+      /*
+       * Refuse to run migrations against a structurally damaged database.
+       * Opening the file and reporting the problem leaves the bytes on disk
+       * untouched so they can be recovered or inspected.
+       */
+      if (!options.readonly) {
+        const quickCheck = sqlite.pragma("quick_check", { simple: true });
+        if (quickCheck !== "ok") {
+          pragmaFailure = new Error(
+            `SQLite integrity check reported: ${String(quickCheck)}`,
+          );
+          throw pragmaFailure;
+        }
+      }
+    } catch (error) {
+      if (error === pragmaFailure) {
+        throw new Error(
+          `Veyra could not use the database file "${filename}" because it failed SQLite's integrity check. The file was left untouched.`,
+          { cause: error },
+        );
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Veyra could not open the database file "${filename}" (${reason}). The file was left untouched; restore it from a backup or move it aside before retrying.`,
+        { cause: error },
+      );
+    }
+
     if (!options.readonly) {
       const migrationsFolder = resolveMigrationsFolder(options.migrationsFolder);
 
@@ -62,7 +107,7 @@ export function createDatabase(options: DatabaseOptions = {}): DatabaseHandle {
         );
       }
 
-      runMigrations(sqlite, migrationsFolder);
+      runMigrations(sqlite, migrationsFolder, filename);
     }
 
     const db = drizzle(sqlite, { schema });
@@ -128,7 +173,105 @@ function getLegacyChecksums(script: string): string[] {
   );
 }
 
-function runMigrations(sqlite: Database.Database, migrationsFolder: string): void {
+function quoteSqliteLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Copy the current database to a sibling file and verify that the copy is a
+ * structurally sound SQLite database before any pending migration runs.
+ *
+ * `VACUUM INTO` produces a consistent snapshot (including WAL contents). The
+ * copy is only reported after `integrity_check` succeeds and at least one
+ * table is present. A failed or unverifiable copy is removed and the upgrade is
+ * stopped rather than risk running without a recovery point.
+ */
+function createVerifiedMigrationBackup(
+  sqlite: Database.Database,
+  databaseFilename: string,
+  pendingFiles: readonly string[],
+): string {
+  if (databaseFilename === ":memory:") {
+    throw new Error(
+      "Cannot create a pre-migration backup for an in-memory database.",
+    );
+  }
+
+  const directory = dirname(databaseFilename);
+  const baseName = basename(databaseFilename, extname(databaseFilename));
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+  let backupPath = join(
+    directory,
+    `${baseName}.pre-migration-${timestamp}.db`,
+  );
+  for (let suffix = 1; existsSync(backupPath); suffix += 1) {
+    backupPath = join(
+      directory,
+      `${baseName}.pre-migration-${timestamp}-${suffix}.db`,
+    );
+  }
+
+  let verification: Database.Database | undefined;
+  try {
+    sqlite.exec(`VACUUM INTO ${quoteSqliteLiteral(backupPath)}`);
+
+    verification = new Database(backupPath, {
+      readonly: true,
+      fileMustExist: true,
+    });
+
+    const integrity = verification.pragma("integrity_check", { simple: true });
+    if (integrity !== "ok") {
+      throw new Error(
+        `Backup integrity_check returned "${String(integrity)}".`,
+      );
+    }
+
+    const tableCount = verification
+      .prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      )
+      .get() as { count: number } | undefined;
+
+    if (!tableCount || tableCount.count < 1) {
+      throw new Error("Backup does not contain any tables.");
+    }
+  } catch (error) {
+    if (verification) {
+      try {
+        verification.close();
+      } catch {
+        /* ignore close failure while cleaning up */
+      }
+      verification = undefined;
+    }
+    try {
+      rmSync(backupPath, { force: true });
+    } catch {
+      /* ignore cleanup failure */
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not create a verified safety backup before applying database migrations (${pendingFiles.join(", ")}). No migration was started: ${reason}`,
+      { cause: error },
+    );
+  } finally {
+    try {
+      verification?.close();
+    } catch {
+      /* ignore close failure */
+    }
+  }
+
+  return backupPath;
+}
+
+function runMigrations(
+  sqlite: Database.Database,
+  migrationsFolder: string,
+  databaseFilename: string,
+): void {
   const files = readdirSync(migrationsFolder)
     .filter((file) => file.endsWith(".sql"))
     .sort();
@@ -158,6 +301,19 @@ function runMigrations(sqlite: Database.Database, migrationsFolder: string): voi
     seenVersions.add(migration.version);
   }
 
+  /*
+   * Capture the table list before the migration bookkeeping table is created
+   * so a brand-new database (no user schema) is not needlessly backed up,
+   * while existing or legacy databases are.
+   */
+  const preExistingUserTables = (
+    sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      )
+      .all() as Array<{ name: string }>
+  ).map((row) => row.name);
+
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS veyra_schema_migrations (
       migration_id TEXT PRIMARY KEY,
@@ -185,6 +341,24 @@ function runMigrations(sqlite: Database.Database, migrationsFolder: string): voi
         `Applied migration "${migration.migrationId}" is missing from the migrations directory.`,
       );
     }
+  }
+
+  const pendingMigrations = migrations.filter(
+    (migration) => !appliedById.has(migration.file),
+  );
+
+  if (
+    pendingMigrations.length > 0 &&
+    preExistingUserTables.length > 0
+  ) {
+    const backupPath = createVerifiedMigrationBackup(
+      sqlite,
+      databaseFilename,
+      pendingMigrations.map((migration) => migration.file),
+    );
+    console.info(
+      `[database] Created verified pre-migration backup at ${backupPath}.`,
+    );
   }
 
   const recordMigration = sqlite.prepare(
@@ -249,7 +423,6 @@ function runMigrations(sqlite: Database.Database, migrationsFolder: string): voi
     "provider_settings",
     "candidate_profiles",
     "candidate_records",
-    "memories",
   ];
   const existingTables = new Set(
     (

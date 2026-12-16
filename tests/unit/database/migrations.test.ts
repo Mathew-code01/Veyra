@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -408,5 +409,107 @@ describe("database migrations", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("creates a verified pre-migration backup only when upgrading an existing database", () => {
+    const directory = createTemporaryDirectory();
+    const databasePath = join(directory, "existing.db");
+    const migrationsFolder = join(directory, "migrations");
+    cpSync(join(process.cwd(), "database", "migrations"), migrationsFolder, {
+      recursive: true,
+    });
+
+    const initial = createDatabase({
+      filename: databasePath,
+      migrationsFolder,
+    });
+    initial.close();
+    expect(
+      readdirSync(directory).filter((file) => file.includes(".pre-migration-")),
+    ).toHaveLength(0);
+
+    writeFileSync(
+      join(migrationsFolder, "0008_backup_probe.sql"),
+      "CREATE TABLE backup_probe (id TEXT PRIMARY KEY);",
+    );
+
+    const upgraded = createDatabase({
+      filename: databasePath,
+      migrationsFolder,
+    });
+    upgraded.close();
+
+    const backups = readdirSync(directory).filter(
+      (file) =>
+        file.startsWith("existing.pre-migration-") && file.endsWith(".db"),
+    );
+    expect(backups).toHaveLength(1);
+
+    const backup = new Database(join(directory, backups[0]), {
+      readonly: true,
+    });
+    try {
+      expect(backup.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(
+        backup
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backup_probe'",
+          )
+          .get(),
+      ).toBeUndefined();
+      expect(
+        backup
+          .prepare("SELECT COUNT(*) AS count FROM veyra_schema_migrations")
+          .get().count,
+      ).toBe(8);
+    } finally {
+      backup.close();
+    }
+
+    const live = new Database(databasePath, { readonly: true });
+    try {
+      expect(
+        live
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backup_probe'",
+          )
+          .get(),
+      ).toBeDefined();
+    } finally {
+      live.close();
+    }
+  });
+
+  it("does not create a backup when there are no pending migrations", () => {
+    const directory = createTemporaryDirectory();
+    const databasePath = join(directory, "up-to-date.db");
+    const migrationsFolder = join(process.cwd(), "database", "migrations");
+
+    const first = createDatabase({
+      filename: databasePath,
+      migrationsFolder,
+    });
+    first.close();
+    const second = createDatabase({
+      filename: databasePath,
+      migrationsFolder,
+    });
+    second.close();
+
+    expect(
+      readdirSync(directory).filter((file) => file.includes(".pre-migration-")),
+    ).toHaveLength(0);
+  });
+
+  it("leaves a corrupt database file untouched and reports it clearly", () => {
+    const directory = createTemporaryDirectory();
+    const databasePath = join(directory, "corrupt.db");
+    const garbage = Buffer.from("this is definitely not a sqlite database file");
+    writeFileSync(databasePath, garbage);
+
+    expect(() => createDatabase({ filename: databasePath })).toThrow(
+      /left untouched/i,
+    );
+    expect(readFileSync(databasePath)).toEqual(garbage);
   });
 });
