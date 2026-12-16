@@ -11,12 +11,22 @@ main process and packaged renderer, then verifies:
 3. the **splash stage update** script moves the visible label, progress bar and
    ARIA value under the splash's `default-src 'none'` CSP with no CSP
    violations. This is a regression guard: the splash originally used an inline
-   script, which the CSP silently blocked, freezing progress at 5%.
+   script, which the CSP silently blocked, freezing progress at 5%;
+4. **quitting while startup is still initializing** exits within the shutdown
+   grace period. This guards the race where `before-quit` was registered only
+   after initialization, letting bootstrap create the main window after quit
+   had begun.
 
 Screenshots are written to this directory. `startup-splash.png` is captured
 while services are still initializing and `startup-workspace.png` after the
 workspace is ready, both on Windows 11 (x64) from branch
 `feat/desktop-reliability-and-ci`.
+
+`dev-launcher-workspace.png` is from the development renderer (`vite` on an
+isolated port) plus the compiled Electron main process with a fresh
+`--user-data-dir`, verified separately from the Playwright suite and the
+packaged build. It shows the first-run onboarding workspace at version
+`0.5.8-beta.2`.
 
 ## Packaged Windows build
 
