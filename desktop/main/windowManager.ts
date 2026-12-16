@@ -13,6 +13,7 @@ import path from "node:path";
 
 import { recordMainProcessError } from "../services/diagnostics";
 import { openDiagnosticsFolder } from "./diagnosticsPaths";
+import { configureSessionPermissions } from "./sessionPermissions";
 
 import {
   createOverlayWindow,
@@ -124,6 +125,7 @@ export function createMainWindow(): BrowserWindow {
   });
 
   configureWindow(mainWindow);
+  configureSessionPermissions(mainWindow.webContents.session, isAllowedRendererUrl);
   configureExternalNavigation(mainWindow);
   configureWindowLifecycle(mainWindow);
   configureRendererResilience(mainWindow);
@@ -524,10 +526,16 @@ function reportRendererFailure(window: BrowserWindow, error: unknown): void {
 
 function isAllowedRendererUrl(url: string): boolean {
   if (isDevelopment) {
-    return (
-      url.startsWith("http://localhost:5174") ||
-      url.startsWith("http://127.0.0.1:5174")
-    );
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") &&
+        parsed.port === "5174"
+      );
+    } catch {
+      return false;
+    }
   }
 
   return url.startsWith("file://");
