@@ -34,6 +34,12 @@ import { registerInterviewIpc } from "../ipc/interview.ipc";
 import { registerProvidersIpc } from "../ipc/providers.ipc";
 import { registerPlatformIpc } from "../ipc/platform.ipc";
 import { registerAppIpc } from "../ipc/app.ipc";
+import { registerDiagnosticsIpc } from "../ipc/diagnostics.ipc";
+import {
+  markDatabaseClosed,
+  markDatabaseOpened,
+  recordStartupStage,
+} from "../services/diagnostics";
 import {
   cleanupOverlayIpc,
   getMainWindow,
@@ -185,6 +191,7 @@ let cleanupAudioRuntimeIpc: (() => void) | null = null;
 let cleanupProvidersIpc: (() => void) | null = null;
 
 let cleanupAppIpc: (() => void) | null = null;
+let cleanupDiagnosticsIpc: (() => void) | null = null;
 
 let cleanupPlatformIpc: (() => void) | null = null;
 let cleanupUpdaterIpc: (() => void) | null = null;
@@ -314,15 +321,18 @@ async function initializeApplicationServices(): Promise<void> {
   const databasePath = join(app.getPath("userData"), "veyra.db");
 
   console.info("[VEYRA startup] Opening the local profile database.");
+  recordStartupStage("database", "Opening your local workspace");
   databaseHandle = getDatabase({
     filename: databasePath,
     migrationsFolder: join(__dirname, "../../database/migrations"),
   });
+  markDatabaseOpened();
   onboardingStore = new FileOnboardingStateStore(
     join(app.getPath("userData"), "onboarding-state.json"),
   );
 
   const profileRepository = new ProfileRepository();
+  recordStartupStage("profile", "Loading your profile");
   let localProfiles = profileRepository.list();
   if (localProfiles.length === 0) {
     profileRepository.create({ displayName: "Local profile" });
@@ -339,6 +349,8 @@ async function initializeApplicationServices(): Promise<void> {
    * IPC can resolve and store BYOK keys without exposing raw secrets.
    */
   const vault = new ElectronCredentialVault();
+
+  recordStartupStage("security", "Protecting saved credentials");
 
   credentialStore = new SecureCredentialStore({
     vault,
@@ -366,6 +378,7 @@ async function initializeApplicationServices(): Promise<void> {
   let system: ModelSystem | null = null;
   try {
     console.info("[VEYRA startup] Preparing local model storage and runtime registry.");
+    recordStartupStage("models", "Checking local models");
     // Load native model dependencies only after core account and local data
     // services are available. A broken optional runtime must not prevent the
     // user from opening VEYRA to manage their account or use remote providers.
@@ -404,6 +417,8 @@ async function initializeApplicationServices(): Promise<void> {
    * --------------------------------------------------------------------------
    */
   const reliabilityManager = new ReliabilityManager();
+
+  recordStartupStage("services", "Preparing interview tools");
 
   /*
    * --------------------------------------------------------------------------
@@ -901,6 +916,8 @@ async function initializeApplicationServices(): Promise<void> {
     },
   });
 
+  cleanupDiagnosticsIpc = registerDiagnosticsIpc(ipcMain);
+
   registerOverlayIpc(ipcMain);
 }
 
@@ -1010,6 +1027,12 @@ if (cleanupProvidersIpc) {
     cleanupAppIpc = null;
   }
 
+  if (cleanupDiagnosticsIpc) {
+    cleanupDiagnosticsIpc();
+
+    cleanupDiagnosticsIpc = null;
+  }
+
   if (cleanupUpdaterIpc) {
     cleanupUpdaterIpc();
 
@@ -1034,6 +1057,7 @@ if (cleanupProvidersIpc) {
   if (databaseHandle) {
     closeDatabase();
     databaseHandle = null;
+    markDatabaseClosed();
   }
 
   aiManager = null;

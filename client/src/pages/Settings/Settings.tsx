@@ -9,8 +9,12 @@ import { friendlyErrorMessage } from "@/lib/errors";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Bot,
+  Check,
+  ClipboardCopy,
   Cpu,
   ExternalLink,
+  FileDown,
+  FolderOpen,
   Info,
   KeyRound,
   RefreshCw,
@@ -42,6 +46,136 @@ const PROVIDER_LINKS: Record<string, { keyUrl: string; note: string }> = {
 
 const EXTERNAL_LINK_CLASS =
   "inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink-soft transition-colors hover:border-brand-line hover:text-brand-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-brand";
+
+type DiagnosticsReport = Awaited<ReturnType<Window["veyra"]["diagnostics"]["getReport"]>>;
+
+/**
+ * Support and diagnostics panel.
+ *
+ * Everything shown here is produced by the main process and already redacted.
+ * The panel never asks the renderer for credentials, and it never offers a
+ * destructive reset.
+ */
+function DiagnosticsPanel() {
+  const [report, setReport] = useState<DiagnosticsReport>();
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string>();
+  const [message, setMessage] = useState<string>();
+
+  const loadReport = useCallback(async () => {
+    if (!window.veyra?.diagnostics?.getReport) {
+      setError("Diagnostics are unavailable in this build. Reinstall VEYRA from the official release page.");
+      return;
+    }
+
+    setBusy(true);
+    setError(undefined);
+
+    try {
+      setReport(await window.veyra.diagnostics.getReport());
+    } catch (cause) {
+      setError(friendlyErrorMessage(cause, "Diagnostics could not be read."));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReport();
+  }, [loadReport]);
+
+  const saveBundle = async () => {
+    if (!window.veyra?.diagnostics?.saveBundle) return;
+
+    setMessage(undefined);
+    setError(undefined);
+
+    try {
+      const result = await window.veyra.diagnostics.saveBundle();
+      setMessage(result.saved ? "Diagnostics saved." : "Save cancelled. Nothing was written.");
+    } catch (cause) {
+      setError(friendlyErrorMessage(cause, "The diagnostics bundle could not be saved."));
+    }
+  };
+
+  const openFolder = async () => {
+    if (!window.veyra?.diagnostics?.openFolder) return;
+
+    setMessage(undefined);
+
+    try {
+      await window.veyra.diagnostics.openFolder();
+      setMessage("Opened the diagnostics folder.");
+    } catch (cause) {
+      setError(friendlyErrorMessage(cause, "The diagnostics folder could not be opened."));
+    }
+  };
+
+  const copyReport = async () => {
+    if (!report?.text) return;
+
+    try {
+      await navigator.clipboard.writeText(report.text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("The report could not be copied. Use Save diagnostics instead.");
+    }
+  };
+
+  return (
+    <Card>
+      <CardContent className="p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Diagnostics and support bundle</h3>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-ink-soft">
+              A local report of startup timings, database health and recent errors. Passwords, API keys,
+              sign-in tokens, documents and interview content are excluded before anything is shown or saved.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" loading={busy} onClick={() => void loadReport()}>
+            <RefreshCw size={14} /> Refresh
+          </Button>
+        </div>
+
+        {report ? (
+          <p className="mt-3 text-xs text-ink-faint">
+            Startup {report.outcome} · VEYRA {report.version} · {report.text.split("\n").length} lines ·{" "}
+            <span className="font-mono">{report.directory}</span>
+          </p>
+        ) : null}
+
+        {report?.text ? (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-xs font-semibold text-brand-strong">
+              Preview report
+            </summary>
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-surface p-3 text-[11px] leading-5 text-ink-soft">
+              {report.text}
+            </pre>
+          </details>
+        ) : null}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => void saveBundle()}>
+            <FileDown size={14} /> Save diagnostics
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void openFolder()}>
+            <FolderOpen size={14} /> Open diagnostics folder
+          </Button>
+          <Button variant="outline" size="sm" disabled={!report?.text} onClick={() => void copyReport()}>
+            {copied ? <Check size={14} /> : <ClipboardCopy size={14} />} {copied ? "Copied" : "Copy report"}
+          </Button>
+        </div>
+
+        {message ? <p className="mt-3 text-xs text-ink-soft">{message}</p> : null}
+        {error ? <p className="mt-3 text-xs text-danger">{error}</p> : null}
+      </CardContent>
+    </Card>
+  );
+}
 
 function AboutSettings() {
   const [version, setVersion] = useState("");
@@ -105,6 +239,8 @@ function AboutSettings() {
           </p>
         </CardContent>
       </Card>
+
+      <DiagnosticsPanel />
     </div>
   );
 }

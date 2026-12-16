@@ -659,6 +659,28 @@ export interface VeyraDesktopAPI {
   readonly platform: VeyraPlatformApi;
 
   readonly updater: VeyraUpdaterApi;
+
+  readonly diagnostics: VeyraDiagnosticsApi;
+}
+
+/**
+ * Local-only diagnostics and support bundle.
+ *
+ * Reports contain redacted startup timings, database health and environment
+ * facts. They never include documents, interview content, passwords or tokens.
+ */
+export interface VeyraDiagnosticsApi {
+  getReport(): Promise<{
+    readonly text: string;
+    readonly directory: string;
+    readonly version: string;
+    readonly startedAt: string;
+    readonly outcome: "running" | "ready" | "failed";
+  }>;
+
+  saveBundle(): Promise<{ readonly saved: boolean; readonly path?: string }>;
+
+  openFolder(): Promise<{ readonly opened: boolean }>;
 }
 
 export interface VeyraPlatformApi {

@@ -921,12 +921,28 @@ export const api: VeyraDesktopAPI = Object.freeze({
     }),
   }),
 
+  diagnostics: Object.freeze({
+    getReport: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GET_REPORT) as ReturnType<
+        VeyraDesktopAPI["diagnostics"]["getReport"]
+      >,
+
+    saveBundle: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_SAVE_BUNDLE) as ReturnType<
+        VeyraDesktopAPI["diagnostics"]["saveBundle"]
+      >,
+
+    openFolder: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_OPEN_FOLDER) as ReturnType<
+        VeyraDesktopAPI["diagnostics"]["openFolder"]
+      >,
+  }),
+
   window: Object.freeze({
     minimize: (): Promise<WindowOperationResult> =>
       ipcRenderer.invoke(
         IPC_CHANNELS.WINDOW_MINIMIZE,
       ) as Promise<WindowOperationResult>,
-
     maximize: (): Promise<WindowOperationResult> =>
       ipcRenderer.invoke(
         IPC_CHANNELS.WINDOW_MAXIMIZE,
