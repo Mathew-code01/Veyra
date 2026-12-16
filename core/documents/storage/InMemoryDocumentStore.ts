@@ -39,9 +39,9 @@ export class InMemoryDocumentStore implements DocumentStore {
 
     const existing = this.documents.get(documentId);
 
-    if (existing && existing.identity.id !== documentId) {
+    if (existing) {
       throw new Error(
-        `Document "${documentId}" conflicts with an existing stored document.`,
+        `Document "${documentId}" already exists and cannot be overwritten.`,
       );
     }
 
