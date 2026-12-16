@@ -328,6 +328,54 @@ export class ModelRecoveryService {
   private async cleanupTransactionFiles(
     model: ModelDefinition,
   ): Promise<void> {
+    /**
+     * Restore an artifact displaced by an interrupted atomic swap.
+     *
+     * The downloader only leaves a `.bak` file behind when it had to move a
+     * previously installed artifact aside and the process died before the
+     * new artifact could be committed. The original is restored only after
+     * verifying its size and SHA-256 so corrupt remnants are never adopted.
+     */
+    if (model.package) {
+      for (const artifact of model.package.artifacts) {
+        const artifactPath = this.options.paths.getArtifactPath(
+          model.modality,
+          model.id,
+          artifact.filename,
+        );
+
+        const backupPath = `${artifactPath}.bak`;
+
+        try {
+          const backupStat = await fs.stat(backupPath);
+
+          if (!backupStat.isFile()) {
+            continue;
+          }
+
+          if (await this.exists(artifactPath)) {
+            await fs.rm(backupPath, { force: true });
+
+            continue;
+          }
+
+          if (backupStat.size !== artifact.sizeBytes) {
+            continue;
+          }
+
+          const sha256 = await this.hashFile(backupPath);
+
+          if (sha256 !== artifact.sha256.trim().toLowerCase()) {
+            continue;
+          }
+
+          await fs.rename(backupPath, artifactPath);
+        } catch {
+          /* No backup exists for this artifact. */
+        }
+      }
+    }
+
     const manifestTempPath =
       this.options.paths.getManifestTempPath(
         model.modality,

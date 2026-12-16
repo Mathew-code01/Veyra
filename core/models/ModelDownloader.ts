@@ -1190,9 +1190,7 @@ export class ModelDownloader {
     modelId: string,
   ): Promise<void> {
     try {
-      await fs.rm(finalPath, { force: true });
-
-      await fs.rename(partialPath, finalPath);
+      await this.replaceFilePreservingOriginal(partialPath, finalPath);
     } catch (error) {
       if (isTransientFileSystemError(error)) {
         throw new ModelDownloadError(
@@ -1215,6 +1213,84 @@ export class ModelDownloader {
           cause: error,
         },
       );
+    }
+  }
+
+  /**
+   * Swap the verified partial file into place without ever discarding a
+   * working artifact up front.
+   *
+   * POSIX rename() and Node's Windows MoveFileEx(REPLACE_EXISTING) replace the
+   * destination atomically, so the happy path is a single rename. If that is
+   * refused (for example a Windows handle briefly holding the old file), the
+   * old file is moved aside to a deterministic `.bak` path first and restored
+   * if the swap cannot complete. ModelRecoveryService restores any leftover
+   * `.bak` file after a crash.
+   */
+  private async replaceFilePreservingOriginal(
+    partialPath: string,
+    finalPath: string,
+  ): Promise<void> {
+    try {
+      await fs.rename(partialPath, finalPath);
+
+      return;
+    } catch (error) {
+      const code = getErrorCode(error);
+
+      if (
+        code !== "EEXIST" &&
+        code !== "EPERM" &&
+        code !== "EACCES" &&
+        code !== "EBUSY"
+      ) {
+        throw error;
+      }
+    }
+
+    const backupPath = `${finalPath}.bak`;
+
+    try {
+      await fs.rm(backupPath, { force: true });
+    } catch {
+      /* A stale backup must not block a fresh swap attempt. */
+    }
+
+    let movedOriginal = false;
+
+    try {
+      try {
+        await fs.rename(finalPath, backupPath);
+
+        movedOriginal = true;
+      } catch (error) {
+        if (getErrorCode(error) !== "ENOENT") {
+          throw error;
+        }
+      }
+
+      await fs.rename(partialPath, finalPath);
+    } catch (error) {
+      if (movedOriginal) {
+        try {
+          await fs.rename(backupPath, finalPath);
+        } catch {
+          /*
+           * Restoration failed as well; the backup remains on disk and
+           * ModelRecoveryService restores it on the next startup.
+           */
+        }
+      }
+
+      throw error;
+    }
+
+    if (movedOriginal) {
+      try {
+        await fs.rm(backupPath, { force: true });
+      } catch {
+        /* The new file is committed; leftover cleanup is best effort. */
+      }
     }
   }
 
