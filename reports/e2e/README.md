@@ -18,6 +18,26 @@ while services are still initializing and `startup-workspace.png` after the
 workspace is ready, both on Windows 11 (x64) from branch
 `feat/desktop-reliability-and-ci`.
 
+## Packaged Windows build
+
+`scripts/verify-packaged-windows.mjs` verifies the unpacked packaged
+executable separately from the development E2E suite. It launches the real
+`VEYRA.exe` with an isolated `--user-data-dir` and a remote debugging port,
+attaches over CDP, waits for the mounted workspace, reads the packaged version
+and diagnostics report, captures `packaged-workspace.png`, then launches a
+second instance of the same executable and requires it to exit with code 0
+while exactly one workspace window remains.
+
+```powershell
+npx electron-builder --win --x64 --dir --config electron-builder.yml `
+  --config.directories.output=<output-dir> --publish never
+node scripts/verify-packaged-windows.mjs --exe=<output-dir>\win-unpacked\VEYRA.exe
+```
+
+Verified locally on Windows 11 (x64): startup reached the settled workspace in
+11.3 s, version `0.5.8-beta.2`, diagnostics outcome `ready` with redaction,
+second instance exit code 0, one workspace window.
+
 CI runs the same suite in the `e2e-windows` job and uploads this directory with
 the failure traces from `test-results/e2e`.
 
