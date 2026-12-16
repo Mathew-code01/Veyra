@@ -67,7 +67,12 @@ test("desktop app reaches a non-blank workspace without leaving a splash behind"
 
   try {
     const page = await waitForWorkspaceWindow(application, async (splash) => {
-      await splash.screenshot({ path: path.join(screenshots, "startup-splash.png") });
+      // Evidence capture only: fast machines can finish startup and destroy
+      // the splash between discovery and the screenshot IPC. That must not
+      // fail the workspace assertions below.
+      await splash
+        .screenshot({ path: path.join(screenshots, "startup-splash.png"), timeout: 2_000 })
+        .catch(() => undefined);
     });
 
     await page.waitForFunction(
@@ -79,7 +84,9 @@ test("desktop app reaches a non-blank workspace without leaving a splash behind"
     // The React application must have mounted: an empty #root is the "blank
     // window" failure mode this test exists to catch.
     await page.waitForFunction(
-      () => (document.getElementById("root")?.childElementCount ?? 0) > 0,
+      () =>
+        (document.getElementById("root")?.childElementCount ?? 0) > 0 &&
+        document.body.innerText.trim().length > 20,
       undefined,
       { timeout: 60_000 },
     );
