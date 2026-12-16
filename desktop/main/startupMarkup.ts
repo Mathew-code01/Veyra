@@ -58,9 +58,11 @@ export function escapeHtml(value: string): string {
 }
 
 /**
- * Build the splash document. `state` is embedded both as the initial render and
- * as the argument shape accepted by `window.__veyraSetStage`, which the main
- * process calls through `executeJavaScript`.
+ * Build the splash document. The markup contains no inline script: a strict
+ * `default-src 'none'` policy blocks inline scripts, and relaxing it just to
+ * paint a progress bar would weaken the policy for no reason. The main process
+ * updates the document through `executeJavaScript`, which is not subject to
+ * the page CSP.
  */
 export function buildStartupMarkup(state: StartupRenderState = INITIAL_STARTUP_STATE): string {
   const initial = {
@@ -131,26 +133,41 @@ export function buildStartupMarkup(state: StartupRenderState = INITIAL_STARTUP_S
   </div>
   <div class="detail" id="detail">${escapeHtml(initial.detail)}</div>
   <div class="footer"><span>Your data stays on this device</span><span id="percent">${initial.progress}%</span></div>
-
-  <script>
-    (function () {
-      var stageEl = document.getElementById("stage");
-      var detailEl = document.getElementById("detail");
-      var barEl = document.getElementById("bar");
-      var trackEl = document.getElementById("track");
-      var percentEl = document.getElementById("percent");
-      window.__veyraSetStage = function (next) {
-        if (!next || typeof next !== "object") return;
-        var percent = typeof next.progress === "number" ? next.progress : 0;
-        percent = Math.min(100, Math.max(0, Math.round(percent)));
-        if (typeof next.label === "string") stageEl.textContent = next.label;
-        if (typeof next.detail === "string") detailEl.textContent = next.detail;
-        barEl.style.width = percent + "%";
-        percentEl.textContent = percent + "%";
-        trackEl.setAttribute("aria-valuenow", String(percent));
-      };
-    })();
-  </script>
 </body>
 </html>`;
+}
+
+/**
+ * Script the main process runs in the splash through `executeJavaScript`.
+ *
+ * It is a self-contained IIFE so nothing has to be pre-defined in the page,
+ * and every value is JSON-encoded (or, for `textContent`, assigned as a plain
+ * string) so stage text can never be interpreted as markup.
+ */
+export function buildStageUpdateScript(state: StartupRenderState): string {
+  const payload = {
+    label: state.label,
+    detail: state.detail ?? "",
+    progress: progressPercent(state.progress),
+  };
+
+  // Escape angle brackets as well: safe in JS source and, should this snippet
+  // ever be logged or embedded in markup, it cannot open or close a tag.
+  const encoded = JSON.stringify(payload)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e");
+
+  return `(function (next) {
+    var stageEl = document.getElementById("stage");
+    var detailEl = document.getElementById("detail");
+    var barEl = document.getElementById("bar");
+    var trackEl = document.getElementById("track");
+    var percentEl = document.getElementById("percent");
+    if (!stageEl || !detailEl || !barEl || !trackEl || !percentEl) return;
+    stageEl.textContent = next.label;
+    detailEl.textContent = next.detail;
+    barEl.style.width = next.progress + "%";
+    percentEl.textContent = next.progress + "%";
+    trackEl.setAttribute("aria-valuenow", String(next.progress));
+  })(${encoded});`;
 }

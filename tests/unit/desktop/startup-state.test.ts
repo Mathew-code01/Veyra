@@ -7,6 +7,7 @@ import {
   StartupTimeline,
 } from "../../../desktop/main/startupState";
 import {
+  buildStageUpdateScript,
   buildStartupMarkup,
   escapeHtml,
   INITIAL_STARTUP_STATE,
@@ -147,6 +148,30 @@ describe("startup splash markup", () => {
     // No remote asset can be requested while starting.
     expect(markup).not.toContain("http://");
     expect(markup).not.toContain("https://");
-    expect(markup).toContain("window.__veyraSetStage");
+  });
+
+  it("contains no inline script, which the splash CSP would block", () => {
+    const markup = buildStartupMarkup(INITIAL_STARTUP_STATE);
+
+    // A regression here is silent in production: Chromium blocks the script,
+    // the splash still paints, and progress simply never moves.
+    expect(markup).not.toMatch(/<script/i);
+    expect(markup).not.toContain("__veyraSetStage");
+  });
+
+  it("builds a stage update script that cannot inject markup", () => {
+    const script = buildStageUpdateScript({
+      stage: "database",
+      label: '</script><script>alert(1)</script>',
+      detail: "Opening your local workspace",
+      progress: 0.2,
+    });
+
+    // JSON-encoded payload, so a closing tag inside the label stays inert.
+    expect(script).not.toContain("</script><script>");
+    expect(script).toContain('"progress":20');
+    expect(script).toContain("Opening your local workspace");
+    // Values are assigned through textContent, never innerHTML.
+    expect(script).not.toContain("innerHTML");
   });
 });

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 
+import { buildStageUpdateScript, buildStartupMarkup } from "../../desktop/main/startupMarkup";
+
 const require = createRequire(import.meta.url);
 const electronBinary = require("electron") as unknown as string;
 
@@ -18,13 +20,24 @@ const screenshots = path.join(root, "reports", "e2e");
  * first (a data: URL); the workspace is the first window that has loaded the
  * packaged renderer from disk.
  */
-async function waitForWorkspaceWindow(application: ElectronApplication): Promise<Page> {
+async function waitForWorkspaceWindow(
+  application: ElectronApplication,
+  onSplash?: (splash: Page) => Promise<void>,
+): Promise<Page> {
   const deadline = Date.now() + 120_000;
+  let splashSeen = false;
 
   while (Date.now() < deadline) {
     for (const candidate of application.windows()) {
       if (candidate.url().startsWith("file://")) {
         return candidate;
+      }
+
+      if (onSplash && !splashSeen && candidate.url().startsWith("data:text/html")) {
+        splashSeen = true;
+        // The splash exists for the whole service-initialization window, so
+        // there is no race: capture it while startup is still in progress.
+        await onSplash(candidate);
       }
     }
 
@@ -53,7 +66,9 @@ test("desktop app reaches a non-blank workspace without leaving a splash behind"
   });
 
   try {
-    const page = await waitForWorkspaceWindow(application);
+    const page = await waitForWorkspaceWindow(application, async (splash) => {
+      await splash.screenshot({ path: path.join(screenshots, "startup-splash.png") });
+    });
 
     await page.waitForFunction(
       () => Boolean((window as unknown as { veyra?: { app?: { getVersion?: unknown } } }).veyra?.app?.getVersion),
@@ -127,6 +142,92 @@ test("a second launch with the same profile exits without a second workspace", a
     expect(exitCode).toBe(0);
 
     await expect.poll(() => application.windows().length, { timeout: 15_000 }).toBe(1);
+  } finally {
+    await application.close();
+  }
+});
+
+/**
+ * Regression guard for a defect found in a manual run: the splash CSP is
+ * `default-src 'none'`, so an inline <script> in the splash document was
+ * silently blocked. The splash still painted, but progress froze at its
+ * initial value. The stage update now runs through executeJavaScript, which is
+ * not subject to the page CSP, and this test proves it under the real policy.
+ */
+test("splash stage updates are applied under the splash content security policy", async () => {
+  const userData = mkdtempSync(path.join(os.tmpdir(), "veyra-e2e-splash-"));
+
+  const application = await electron.launch({
+    args: [root, `--user-data-dir=${userData}`],
+    env: { ...process.env, NODE_ENV: "test" },
+  });
+
+  try {
+    const initialMarkup = buildStartupMarkup({
+      stage: "boot",
+      label: "Starting VEYRA",
+      progress: 0.05,
+    });
+    const updateScript = buildStageUpdateScript({
+      stage: "database",
+      label: "Opening your local workspace",
+      progress: 0.2,
+    });
+
+    const result = await application.evaluate(async ({ BrowserWindow }, payload) => {
+      const window = new BrowserWindow({
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+
+      const cspViolations: string[] = [];
+      // Electron exposes both a legacy positional signature and a details
+      // object; handle either without depending on the typings overload.
+      const onConsole = (...args: unknown[]) => {
+        const [first, , legacyMessage] = args;
+        const text =
+          typeof legacyMessage === "string"
+            ? legacyMessage
+            : ((first as { message?: string } | undefined)?.message ?? "");
+        if (/Content Security Policy/i.test(text)) cspViolations.push(text);
+      };
+      (
+        window.webContents as unknown as { on(event: string, listener: (...args: unknown[]) => void): void }
+      ).on("console-message", onConsole);
+
+      try {
+        await window.loadURL(
+          `data:text/html;charset=utf-8,${encodeURIComponent(payload.initialMarkup)}`,
+        );
+
+        await window.webContents.executeJavaScript(payload.updateScript, true);
+
+        return {
+          state: await window.webContents.executeJavaScript(
+            `({
+              stage: document.getElementById("stage").textContent,
+              percent: document.getElementById("percent").textContent,
+              width: document.getElementById("bar").style.width,
+              aria: document.getElementById("track").getAttribute("aria-valuenow"),
+            })`,
+            true,
+          ),
+          cspViolations,
+        };
+      } finally {
+        window.destroy();
+      }
+    }, { initialMarkup, updateScript });
+
+    expect(result.state.stage).toBe("Opening your local workspace");
+    expect(result.state.percent).toBe("20%");
+    expect(result.state.width).toBe("20%");
+    expect(result.state.aria).toBe("20");
+    expect(result.cspViolations).toEqual([]);
   } finally {
     await application.close();
   }

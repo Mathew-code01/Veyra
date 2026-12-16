@@ -7,10 +7,15 @@ main process and packaged renderer, then verifies:
    the preload bridge answers `app.getVersion()` with `0.5.8-beta.2`, and the
    startup splash is gone (exactly one window remains);
 2. a **second launch** with the same profile cannot acquire the single-instance
-   lock, exits with code 0, and does not open a second workspace.
+   lock, exits with code 0, and does not open a second workspace;
+3. the **splash stage update** script moves the visible label, progress bar and
+   ARIA value under the splash's `default-src 'none'` CSP with no CSP
+   violations. This is a regression guard: the splash originally used an inline
+   script, which the CSP silently blocked, freezing progress at 5%.
 
-Screenshots are written to this directory. `startup-workspace.png` is the
-verification capture produced on Windows 11 (x64) from commit
+Screenshots are written to this directory. `startup-splash.png` is captured
+while services are still initializing and `startup-workspace.png` after the
+workspace is ready, both on Windows 11 (x64) from branch
 `feat/desktop-reliability-and-ci`.
 
 CI runs the same suite in the `e2e-windows` job and uploads this directory with

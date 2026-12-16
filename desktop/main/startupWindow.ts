@@ -11,6 +11,7 @@
 import { BrowserWindow } from "electron";
 
 import {
+  buildStageUpdateScript,
   buildStartupMarkup,
   INITIAL_STARTUP_STATE,
   type StartupRenderState,
@@ -84,17 +85,8 @@ export function createStartupWindow(state: StartupRenderState = INITIAL_STARTUP_
 async function applyState(window: BrowserWindow, state: StartupRenderState): Promise<void> {
   if (window.isDestroyed()) return;
 
-  const payload = {
-    label: state.label,
-    detail: state.detail ?? "",
-    progress: Math.min(100, Math.max(0, Math.round(state.progress * 100))),
-  };
-
   try {
-    await window.webContents.executeJavaScript(
-      `window.__veyraSetStage(${JSON.stringify(payload)});`,
-      true,
-    );
+    await window.webContents.executeJavaScript(buildStageUpdateScript(state), true);
   } catch {
     // The splash is cosmetic; never let a failed update break startup.
   }
