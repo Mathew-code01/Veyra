@@ -19,7 +19,7 @@ main process and packaged renderer, then verifies:
 
 Screenshots are written to this directory. `startup-splash.png` is captured
 while services are still initializing and `startup-workspace.png` after the
-workspace is ready, both on Windows 11 (x64) from branch
+workspace is ready, both on Windows 10 22H2 (build 19045, x64) from branch
 `feat/desktop-reliability-and-ci`.
 
 `dev-launcher-workspace.png` is from the development renderer (`vite` on an
@@ -44,9 +44,12 @@ npx electron-builder --win --x64 --dir --config electron-builder.yml `
 node scripts/verify-packaged-windows.mjs --exe=<output-dir>\win-unpacked\VEYRA.exe
 ```
 
-Verified locally on Windows 11 (x64): startup reached the settled workspace in
-11.3 s, version `0.5.8-beta.2`, diagnostics outcome `ready` with redaction,
-second instance exit code 0, one workspace window.
+Verified locally on Windows 10 22H2 (build 19045, x64) on 2026-12-16:
+first packaged launch after a clean build reached the settled workspace in
+15.5 s; a warm relaunch reached it in 5.1 s. Version `0.5.8-beta.2`,
+diagnostics outcome `ready` with redaction, second instance exit code 0, one
+workspace window. The unpacked build was 1.29 GB (388 MB `app.asar`, 239 MB
+`VEYRA.exe`) and the package was unsigned (no signing certificate configured).
 
 CI runs the same suite in the `e2e-windows` job and uploads this directory with
 the failure traces from `test-results/e2e`.
