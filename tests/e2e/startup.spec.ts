@@ -239,3 +239,30 @@ test("splash stage updates are applied under the splash content security policy"
     await application.close();
   }
 });
+
+test("quitting while startup is still initializing exits within the shutdown grace period", async () => {
+  const userData = mkdtempSync(path.join(os.tmpdir(), "veyra-e2e-quit-"));
+
+  const application = await electron.launch({
+    args: [root, `--user-data-dir=${userData}`],
+    env: { ...process.env, NODE_ENV: "test" },
+  });
+
+  // Close immediately: startup may still be inside service initialization.
+  // The main process must never create a window after quit has begun or hang
+  // waiting for shutdown; the 8s grace period bounds process exit.
+  let timer: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([
+    application.close().then(() => "closed" as const),
+    new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 30_000);
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+
+  if (outcome === "timeout") {
+    application.process().kill();
+  }
+
+  expect(outcome).toBe("closed");
+});

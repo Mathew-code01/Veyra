@@ -162,6 +162,10 @@ function registerSecurityHandlers(): void {
 
 function registerApplicationEvents(): void {
   app.on("activate", () => {
+    if (!app.isReady() || shuttingDown) {
+      return;
+    }
+
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow();
     } else {
@@ -285,6 +289,10 @@ async function bootstrap(): Promise<void> {
 
     console.info("[VEYRA startup] Waiting for Electron readiness.");
     await app.whenReady();
+    if (shuttingDown) {
+      return;
+    }
+
     console.info("[VEYRA startup] Electron is ready; initializing application services.");
 
     app.setAppUserModelId("com.veyra.desktop");
@@ -317,11 +325,14 @@ async function bootstrap(): Promise<void> {
     slowStartupTimer.unref();
 
     await initializeApplication();
+    if (shuttingDown) {
+      return;
+    }
+
     console.info("[VEYRA startup] Application services initialized; creating the main window.");
 
     registerIPC();
     registerSecurityHandlers();
-    registerApplicationEvents();
 
     recordStartupStage("renderer", "Opening your workspace");
     updateStartupWindow({
@@ -342,6 +353,10 @@ async function bootstrap(): Promise<void> {
 
     createMainWindow();
   } catch (error) {
+    if (shuttingDown) {
+      return;
+    }
+
     await reportStartupFailure(error);
   }
 }
@@ -375,6 +390,12 @@ if (!hasSingleInstanceLock) {
   });
 
   registerProcessErrorHandlers();
+
+  // Register quit handling before startup begins. Otherwise a quit request
+  // that arrives while services are still initializing is not intercepted,
+  // and the bootstrap continuation can create the main window after quit has
+  // started, leaving the process alive.
+  registerApplicationEvents();
 
   void bootstrap();
 }

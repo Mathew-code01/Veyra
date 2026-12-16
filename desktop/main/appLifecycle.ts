@@ -140,6 +140,7 @@ import { PracticeSessionEngine } from "../../core/interview/practice/PracticeSes
 import { UnifiedInterviewRuntime } from "../../core/interview/runtime/UnifiedInterviewRuntime";
 
 let initialized = false;
+let initializationPromise: Promise<void> | null = null;
 
 let databaseHandle: ReturnType<typeof createDatabase> | null = null;
 
@@ -213,14 +214,29 @@ export async function initializeApplication(): Promise<void> {
     return;
   }
 
-  configureApplication();
+  if (!initializationPromise) {
+    initializationPromise = (async () => {
+      configureApplication();
 
-  await initializeApplicationServices();
+      await initializeApplicationServices();
 
-  initialized = true;
+      initialized = true;
+    })().finally(() => {
+      initializationPromise = null;
+    });
+  }
+
+  await initializationPromise;
 }
 
 export async function shutdownApplication(): Promise<void> {
+  // If quit arrives while services are still starting, let initialization
+  // settle first so the database and native model runtime are released in
+  // order. The caller bounds the wait with its shutdown timeout.
+  if (!initialized && initializationPromise) {
+    await initializationPromise.catch(() => undefined);
+  }
+
   if (!initialized) {
     return;
   }
