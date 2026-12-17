@@ -12,7 +12,7 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "typeRoots": ["src/@types", "node_modules/@types"],
-    "types": ["node", "electron"],
+    "types": ["node"],
     "paths": {
       "kokoro-js": ["node_modules/kokoro-js/types/kokoro.d.ts"]
     },

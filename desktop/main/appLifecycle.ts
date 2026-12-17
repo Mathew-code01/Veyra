@@ -34,6 +34,12 @@ import { registerInterviewIpc } from "../ipc/interview.ipc";
 import { registerProvidersIpc } from "../ipc/providers.ipc";
 import { registerPlatformIpc } from "../ipc/platform.ipc";
 import { registerAppIpc } from "../ipc/app.ipc";
+import { registerDiagnosticsIpc } from "../ipc/diagnostics.ipc";
+import {
+  markDatabaseClosed,
+  markDatabaseOpened,
+  recordStartupStage,
+} from "../services/diagnostics";
 import {
   cleanupOverlayIpc,
   getMainWindow,
@@ -134,6 +140,7 @@ import { PracticeSessionEngine } from "../../core/interview/practice/PracticeSes
 import { UnifiedInterviewRuntime } from "../../core/interview/runtime/UnifiedInterviewRuntime";
 
 let initialized = false;
+let initializationPromise: Promise<void> | null = null;
 
 let databaseHandle: ReturnType<typeof createDatabase> | null = null;
 
@@ -185,6 +192,7 @@ let cleanupAudioRuntimeIpc: (() => void) | null = null;
 let cleanupProvidersIpc: (() => void) | null = null;
 
 let cleanupAppIpc: (() => void) | null = null;
+let cleanupDiagnosticsIpc: (() => void) | null = null;
 
 let cleanupPlatformIpc: (() => void) | null = null;
 let cleanupUpdaterIpc: (() => void) | null = null;
@@ -206,14 +214,29 @@ export async function initializeApplication(): Promise<void> {
     return;
   }
 
-  configureApplication();
+  if (!initializationPromise) {
+    initializationPromise = (async () => {
+      configureApplication();
 
-  await initializeApplicationServices();
+      await initializeApplicationServices();
 
-  initialized = true;
+      initialized = true;
+    })().finally(() => {
+      initializationPromise = null;
+    });
+  }
+
+  await initializationPromise;
 }
 
 export async function shutdownApplication(): Promise<void> {
+  // If quit arrives while services are still starting, let initialization
+  // settle first so the database and native model runtime are released in
+  // order. The caller bounds the wait with its shutdown timeout.
+  if (!initialized && initializationPromise) {
+    await initializationPromise.catch(() => undefined);
+  }
+
   if (!initialized) {
     return;
   }
@@ -314,15 +337,18 @@ async function initializeApplicationServices(): Promise<void> {
   const databasePath = join(app.getPath("userData"), "veyra.db");
 
   console.info("[VEYRA startup] Opening the local profile database.");
+  recordStartupStage("database", "Opening your local workspace");
   databaseHandle = getDatabase({
     filename: databasePath,
     migrationsFolder: join(__dirname, "../../database/migrations"),
   });
+  markDatabaseOpened();
   onboardingStore = new FileOnboardingStateStore(
     join(app.getPath("userData"), "onboarding-state.json"),
   );
 
   const profileRepository = new ProfileRepository();
+  recordStartupStage("profile", "Loading your profile");
   let localProfiles = profileRepository.list();
   if (localProfiles.length === 0) {
     profileRepository.create({ displayName: "Local profile" });
@@ -339,6 +365,8 @@ async function initializeApplicationServices(): Promise<void> {
    * IPC can resolve and store BYOK keys without exposing raw secrets.
    */
   const vault = new ElectronCredentialVault();
+
+  recordStartupStage("security", "Protecting saved credentials");
 
   credentialStore = new SecureCredentialStore({
     vault,
@@ -366,6 +394,7 @@ async function initializeApplicationServices(): Promise<void> {
   let system: ModelSystem | null = null;
   try {
     console.info("[VEYRA startup] Preparing local model storage and runtime registry.");
+    recordStartupStage("models", "Checking local models");
     // Load native model dependencies only after core account and local data
     // services are available. A broken optional runtime must not prevent the
     // user from opening VEYRA to manage their account or use remote providers.
@@ -404,6 +433,8 @@ async function initializeApplicationServices(): Promise<void> {
    * --------------------------------------------------------------------------
    */
   const reliabilityManager = new ReliabilityManager();
+
+  recordStartupStage("services", "Preparing interview tools");
 
   /*
    * --------------------------------------------------------------------------
@@ -901,6 +932,8 @@ async function initializeApplicationServices(): Promise<void> {
     },
   });
 
+  cleanupDiagnosticsIpc = registerDiagnosticsIpc(ipcMain);
+
   registerOverlayIpc(ipcMain);
 }
 
@@ -1010,6 +1043,12 @@ if (cleanupProvidersIpc) {
     cleanupAppIpc = null;
   }
 
+  if (cleanupDiagnosticsIpc) {
+    cleanupDiagnosticsIpc();
+
+    cleanupDiagnosticsIpc = null;
+  }
+
   if (cleanupUpdaterIpc) {
     cleanupUpdaterIpc();
 
@@ -1034,6 +1073,7 @@ if (cleanupProvidersIpc) {
   if (databaseHandle) {
     closeDatabase();
     databaseHandle = null;
+    markDatabaseClosed();
   }
 
   aiManager = null;

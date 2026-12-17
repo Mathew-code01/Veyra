@@ -510,6 +510,109 @@ describe("registerDocumentIpc", () => {
     ).rejects.toThrow(/sender is no longer available/);
   });
 
+  it("rejects malformed request sources, unsupported source types and non-byte data", async () => {
+    const process = vi.fn();
+    const documentService = { process } as unknown as DocumentService;
+    const ipcMain = makeIpcMain();
+    const dialog = makeDialog();
+    registerDocumentIpc({ documentService, ipcMain, dialog });
+    const handler = handlerMap(ipcMain).get(IPC_CHANNELS.DOCUMENT_IMPORT) as (
+      event: unknown,
+      request?: unknown,
+    ) => Promise<{ success: boolean; error?: Error }>;
+
+    const invalidRequests: unknown[] = [
+      { source: "not-an-object" },
+      { source: [] },
+      { source: null },
+      { source: { type: "unknown-type", data: new Uint8Array([1]) } },
+      { source: { type: "file", data: "a string is not bytes" } },
+      { source: { type: "file", data: [1, 2, 3] } },
+    ];
+    for (const request of invalidRequests) {
+      const result = await handler({ sender: makeSender() }, request);
+      expect(result.success, JSON.stringify(request)).toBe(false);
+      expect(result.error).toBeInstanceOf(Error);
+    }
+    expect(process).not.toHaveBeenCalled();
+
+    const oversized = await handler(
+      { sender: makeSender() },
+      {
+        source: {
+          type: "file",
+          filename: "huge.txt",
+          data: new Uint8Array(25 * 1024 * 1024 + 1),
+        },
+      },
+    );
+    expect(oversized.success).toBe(false);
+    expect(String(oversized.error?.message)).toMatch(/25 MB/);
+    expect(process).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes import options and candidate IDs before calling the pipeline", async () => {
+    const process = vi.fn().mockResolvedValue({
+      document: {
+        identity: { id: "doc-1", filename: "cv.txt" },
+        type: "txt",
+        status: "completed",
+        processedAt: "t",
+      },
+      indexBatch: { documentId: "doc-1", documents: [], createdAt: "t" },
+      validation: { valid: true, warnings: [] },
+      classification: { type: "txt", confidence: 1, source: "mime", warnings: [] },
+    } as never);
+    const documentService = { process } as unknown as DocumentService;
+    const ipcMain = makeIpcMain();
+    const dialog = makeDialog();
+    registerDocumentIpc({ documentService, ipcMain, dialog });
+    const handler = handlerMap(ipcMain).get(IPC_CHANNELS.DOCUMENT_IMPORT) as (
+      event: unknown,
+      request?: unknown,
+    ) => Promise<{ success: boolean }>;
+
+    const result = await handler(
+      { sender: makeSender() },
+      {
+        source: {
+          type: "memory",
+          filename: "cv.txt",
+          mimeType: "text/plain",
+          data: new TextEncoder().encode("Candidate content."),
+        },
+        candidateId: "  candidate-123  ",
+        options: {
+          generateChunks: true,
+          chunkSize: 500,
+          chunkOverlap: 600,
+        },
+      },
+    );
+    expect(result.success).toBe(true);
+    const request = process.mock.calls[0][0];
+    expect(request.candidateId).toBe("candidate-123");
+    expect(request.options).toEqual({
+      generateChunks: true,
+      chunkSize: 500,
+      maxFileSizeBytes: 25 * 1024 * 1024,
+    });
+    // Invalid overlap (greater than chunkSize) must not reach the pipeline.
+    expect("chunkOverlap" in request.options).toBe(false);
+
+    await handler(
+      { sender: makeSender() },
+      {
+        source: { type: "memory", filename: "cv.txt", data: new Uint8Array([1]) },
+        candidateId: 42,
+        options: { generateChunks: "yes", chunkSize: 10, chunkOverlap: -1 },
+      },
+    );
+    const sanitized = process.mock.calls[1][0];
+    expect(sanitized.candidateId).toBeUndefined();
+    expect(sanitized.options).toEqual({ maxFileSizeBytes: 25 * 1024 * 1024 });
+  });
+
   it("cleanup removes the registered handlers", () => {
     const documentService = makeDocumentService();
     const ipcMain = makeIpcMain();

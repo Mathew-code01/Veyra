@@ -472,7 +472,13 @@ export class UnifiedInterviewRuntime {
     this.throwIfAborted(signal);
     if (!sessionId?.trim()) throw InterviewError.invalidRequest("sessionId is required.");
     const cached = this.sessions.get(sessionId);
-    if (cached) return cached;
+    if (cached) {
+      const activeProfile = this.options.resolveProfileId?.();
+      if (activeProfile && cached.profileId !== activeProfile) {
+        throw InterviewError.invalidRequest("Session does not belong to active profile.");
+      }
+      return cached;
+    }
     const db = this.options.sessionRepository.getById(sessionId);
     if (!db) throw InterviewError.invalidRequest(`Session ${sessionId} not found.`);
     const activeProfile = this.options.resolveProfileId?.();

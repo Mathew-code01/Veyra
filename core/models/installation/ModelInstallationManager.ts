@@ -53,6 +53,13 @@ export interface ModelInstallationManagerOptions {
   readonly diskSpaceGuard?: DiskSpaceGuard;
 
   readonly memoryPressureGuard?: MemoryPressureGuard;
+
+  /**
+   * Safety margin the downloader keeps free while streaming bytes.
+   *
+   * Defaults to the downloader's own 1 GiB margin when omitted.
+   */
+  readonly downloadSafetyBufferBytes?: number;
 }
 
 /**
@@ -194,6 +201,8 @@ export class ModelInstallationManager {
 
   private readonly queue: ModelDownloadQueue;
 
+  private readonly downloadSafetyBufferBytes: number | undefined;
+
   public constructor(
     private readonly options: ModelInstallationManagerOptions,
   ) {
@@ -208,6 +217,8 @@ export class ModelInstallationManager {
 
     this.memoryPressureGuard =
       options.memoryPressureGuard ?? new MemoryPressureGuard();
+
+    this.downloadSafetyBufferBytes = options.downloadSafetyBufferBytes;
   }
 
   // ==========================================================================
@@ -493,6 +504,10 @@ export class ModelInstallationManager {
       signal: options.signal,
 
       keepPartialOnAbort: true,
+
+      ...(this.downloadSafetyBufferBytes !== undefined
+        ? { diskSafetyBufferBytes: this.downloadSafetyBufferBytes }
+        : {}),
 
       onProgress: (progress: ModelPackageDownloadProgress) => {
         options.onPackageProgress?.(progress);

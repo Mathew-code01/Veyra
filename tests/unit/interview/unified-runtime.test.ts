@@ -165,6 +165,37 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     await expect(runtimeOther.getState(session.sessionId)).rejects.toThrow(/profile/i);
   });
 
+  it("re-enforces profile isolation for sessions cached in memory", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+    insertProfile("profile-2", "Other");
+
+    let activeProfile = "profile-1";
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      resolveProfileId: () => activeProfile,
+    });
+
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      mode: "live",
+      targetRole: "Product Manager",
+    });
+    await runtime.startSession(session.sessionId);
+
+    activeProfile = "profile-2";
+    await expect(runtime.getState(session.sessionId)).rejects.toThrow(/profile/i);
+    await expect(runtime.startSession(session.sessionId)).rejects.toThrow(/profile/i);
+    await expect(runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "What is your strategy?",
+      source: "voice_transcript",
+    })).rejects.toThrow(/profile/i);
+  });
+
   it("handles missing evidence and AI failure/timeout without fabricating facts", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");

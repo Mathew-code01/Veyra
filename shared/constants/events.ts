@@ -33,6 +33,14 @@ export const IPC_CHANNELS = Object.freeze({
   APP_ONBOARDING_SAVE: "app:onboarding-save",
 
   // --------------------------------------------------------------------------
+  // DIAGNOSTICS
+  // --------------------------------------------------------------------------
+
+  DIAGNOSTICS_GET_REPORT: "diagnostics:get-report",
+  DIAGNOSTICS_SAVE_BUNDLE: "diagnostics:save-bundle",
+  DIAGNOSTICS_OPEN_FOLDER: "diagnostics:open-folder",
+
+  // --------------------------------------------------------------------------
   // PLATFORM ACCOUNT
   // --------------------------------------------------------------------------
 

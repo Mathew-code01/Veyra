@@ -45,3 +45,6 @@ build/nsis/
 .env
 .env.*
 !.env.example
+
+# Playwright run output
+test-results/

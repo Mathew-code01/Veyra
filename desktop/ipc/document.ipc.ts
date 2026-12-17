@@ -383,6 +383,69 @@ export function registerDocumentIpc(
       };
     }
 
+    if (
+      typeof request.source !== "object" ||
+      Array.isArray(request.source) ||
+      request.source === null
+    ) {
+      return {
+        success: false,
+
+        error: new Error("Document source must be an object."),
+      };
+    }
+
+    if (
+      typeof request.source.type !== "string" ||
+      !(Object.values(DocumentSourceType) as string[]).includes(request.source.type)
+    ) {
+      return {
+        success: false,
+
+        error: new Error("Unsupported document source type."),
+      };
+    }
+
+    if (
+      request.source.data !== undefined &&
+      !(request.source.data instanceof Uint8Array)
+    ) {
+      return {
+        success: false,
+
+        error: new Error("Document data must be a Uint8Array."),
+      };
+    }
+
+    const options: {
+      generateChunks?: boolean;
+      chunkSize?: number;
+      chunkOverlap?: number;
+    } = {};
+    if (request.options && typeof request.options === "object") {
+      if (typeof request.options.generateChunks === "boolean") {
+        options.generateChunks = request.options.generateChunks;
+      }
+      if (
+        typeof request.options.chunkSize === "number" &&
+        Number.isInteger(request.options.chunkSize) &&
+        request.options.chunkSize >= 50 &&
+        request.options.chunkSize <= 8000
+      ) {
+        options.chunkSize = request.options.chunkSize;
+      }
+      if (
+        typeof request.options.chunkOverlap === "number" &&
+        Number.isInteger(request.options.chunkOverlap) &&
+        request.options.chunkOverlap >= 0 &&
+        request.options.chunkOverlap <= 2000 &&
+        (options.chunkSize === undefined ||
+          request.options.chunkOverlap < options.chunkSize)
+      ) {
+        options.chunkOverlap = request.options.chunkOverlap;
+      }
+    }
+
     let source = request.source;
 
     if (request.fileHandle !== undefined) {
@@ -497,12 +560,15 @@ export function registerDocumentIpc(
     const processingRequest: DocumentProcessingRequest = {
       documentId: source.externalId ?? crypto.randomUUID(),
 
-      candidateId: request.candidateId,
+      candidateId:
+        typeof request.candidateId === "string"
+          ? request.candidateId.trim().slice(0, 128) || undefined
+          : undefined,
 
       source,
 
       options: {
-        ...request.options,
+        ...options,
         maxFileSizeBytes: MAX_DOCUMENT_BYTES,
       },
     };
