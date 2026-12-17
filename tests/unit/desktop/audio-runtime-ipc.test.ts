@@ -44,4 +44,54 @@ describe("audio runtime IPC", () => {
 
     cleanup();
   });
+
+  it("disposes a failed bridge and allows a clean retry", async () => {
+    const { ipcMain, handlers } = makeIpcMain();
+    let shouldFail = true;
+    const lifecycle = {
+      permission: "granted",
+      isCapturing: false,
+      isPaused: false,
+      start: vi.fn(async () => {
+        if (shouldFail) throw new Error("Microphone permission must be granted before capture starts.");
+      }),
+      stop: vi.fn(async () => {}),
+      dispose: vi.fn(async () => {}),
+      onChunk: vi.fn(() => () => {}),
+      onError: vi.fn(() => () => {}),
+    };
+    const cleanup = registerAudioRuntimeIpc({
+      ipcMain,
+      runtime: {} as UnifiedInterviewRuntime,
+      getActiveProfileId: () => "profile-1",
+      createCaptureLifecycle: () => lifecycle as never,
+      createTranscriptionAdapter: () => ({ requireConsent: () => false }) as never,
+    });
+
+    const sender = { sender: { isDestroyed: () => false } };
+    const start = handlers.get(IPC_CHANNELS.AUDIO_RUNTIME_SESSION_START);
+    const stop = handlers.get(IPC_CHANNELS.AUDIO_RUNTIME_SESSION_STOP);
+
+    const failed = (await start?.(sender, { sessionId: "session-1" })) as {
+      readonly success: boolean;
+      readonly error?: Error;
+    };
+    expect(failed.success).toBe(false);
+    expect(failed.error?.message).toContain("permission");
+    expect(lifecycle.dispose).toHaveBeenCalledTimes(1);
+
+    shouldFail = false;
+    const retried = (await start?.(sender, { sessionId: "session-1" })) as {
+      readonly success: boolean;
+    };
+    expect(retried.success).toBe(true);
+
+    const stopped = (await stop?.(sender, { sessionId: "session-1" })) as {
+      readonly success: boolean;
+    };
+    expect(stopped.success).toBe(true);
+    expect(lifecycle.dispose).toHaveBeenCalledTimes(2);
+
+    cleanup();
+  });
 });

@@ -102,6 +102,37 @@ describe("AudioCaptureLifecycle (injected capture, no real microphone)", () => {
     expect(receivedChunk).toBeDefined();
   });
 
+  it("forwards each captured chunk exactly once after start", async () => {
+    const listeners: Array<(chunk: AudioChunk) => void> = [];
+    const capture = makeMockCapture({
+      onChunk: (listener) => {
+        listeners.push(listener);
+        return () => {
+          const index = listeners.indexOf(listener);
+          if (index >= 0) listeners.splice(index, 1);
+        };
+      },
+    });
+    const lifecycle = new AudioCaptureLifecycle({ capture });
+    lifecycle.grantPermission();
+    await lifecycle.start();
+
+    let received = 0;
+    lifecycle.onChunk(() => { received += 1; });
+    const chunk: AudioChunk = {
+      id: "c-once",
+      sequence: 1,
+      timestamp: 0,
+      durationMs: 100,
+      data: new Uint8Array([1]),
+      format: { sampleRate: 16000, channels: 1, sampleFormat: "pcm_s16le" as const },
+    };
+    for (const listener of [...listeners]) listener(chunk);
+
+    expect(listeners).toHaveLength(1);
+    expect(received).toBe(1);
+  });
+
   it("state listeners are notified on lifecycle transitions", async () => {
     const lifecycle = new AudioCaptureLifecycle({ capture: makeMockCapture() });
     const states: Array<{ isCapturing: boolean; isPaused: boolean; permission: string }> = [];
