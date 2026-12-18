@@ -139,6 +139,10 @@ describe("updater platform support & validation helpers", () => {
     expect(formatUpdaterError(new Error("sha512 checksum mismatch"), "win32")).toMatch(/integrity/i);
     expect(formatUpdaterError(new Error("HttpError: 404 Not Found"), "linux")).toMatch(/No compatible release/i);
     expect(formatUpdaterError(new Error("Could not get code signature for running application"), "darwin")).toMatch(/signed and notarized/i);
+    expect(formatUpdaterError(new Error("Update feed URL must be HTTPS"), "win32")).toMatch(/HTTPS/);
+    const unmapped = formatUpdaterError(new Error("SQLITE_ERROR at C:\\Users\\owner\\AppData\\updater.ts:42"), "win32");
+    expect(unmapped).not.toMatch(/SQLITE|AppData|updater\.ts/i);
+    expect(unmapped).toMatch(/update could not be completed/i);
   });
 });
 

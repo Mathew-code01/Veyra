@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { friendlyErrorMessage } from "@/lib/errors";
 
 const panel =
   "rounded-xl border border-[#E2E5EF] bg-white p-5 shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)]";
@@ -225,7 +226,7 @@ export function UpdatesSettings() {
       }
     } catch (err) {
       setStatus("error");
-      setError(err instanceof Error ? err.message : "Failed to check for updates");
+      setError(friendlyErrorMessage(err, "Failed to check for updates"));
     } finally {
       setChecking(false);
     }
@@ -247,7 +248,7 @@ export function UpdatesSettings() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Download failed");
+      setError(friendlyErrorMessage(err, "Download failed"));
       setDownloading(false);
       setStatus("error");
     }
@@ -267,7 +268,7 @@ export function UpdatesSettings() {
           setInstallQueued(true);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to queue update installation");
+        setError(friendlyErrorMessage(err, "Failed to queue update installation"));
         setStatus("error");
       }
       return;
@@ -284,7 +285,7 @@ export function UpdatesSettings() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Install failed");
+      setError(friendlyErrorMessage(err, "Install failed"));
       setStatus("error");
     }
   };

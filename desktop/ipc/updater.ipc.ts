@@ -94,7 +94,13 @@ export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = p
     return "No compatible release metadata was found for this platform and channel yet.";
   }
 
-  return raw.split("\n")[0]?.slice(0, 240) || "Update operation failed.";
+  if (lower.includes("update feed url")) {
+    return "The configured update server address is invalid. It must use HTTPS without embedded credentials.";
+  }
+
+  // Never surface raw updater/IPC/provider errors: they can contain paths,
+  // server details or implementation messages. Known cases are mapped above.
+  return "The update could not be completed. Check your connection and try again, or download the latest installer from VEYRA Releases.";
 }
 
 interface UpdaterState {
