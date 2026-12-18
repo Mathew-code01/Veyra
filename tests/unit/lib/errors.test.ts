@@ -92,8 +92,35 @@ describe("error presentation", () => {
     expect(friendlyErrorMessage(undefined, "Try again.")).toBe("Try again.");
     expect(friendlyErrorMessage("", "Try again.")).toBe("Try again.");
     expect(friendlyErrorMessage(new Error("Provider configuration missing"), "fallback")).toBe(
-      "Provider configuration missing",
+      "fallback",
     );
+    expect(
+      friendlyErrorMessage(
+        new Error('Error invoking remote method \'platform:sign-in\': Error: relation "auth.users" does not exist at pg.ts:42'),
+        "Sign in did not complete. Try again.",
+      ),
+    ).toBe("Sign in did not complete. Try again.");
+  });
+
+  it("maps Electron main-process fetch failures to offline copy", () => {
+    expect(
+      friendlyErrorMessage(
+        new Error("Error invoking remote method 'platform:sign-in': TypeError: fetch failed"),
+        "fallback",
+      ),
+    ).toMatch(/could not reach the service/i);
+    expect(
+      friendlyErrorMessage(
+        new Error("Error invoking remote method 'platform:sign-in': Error: Platform request failed (503)."),
+        "fallback",
+      ),
+    ).toMatch(/temporarily unavailable/i);
+    expect(
+      friendlyErrorMessage(
+        new Error("Error invoking remote method 'platform:sign-in': Error: Email not confirmed"),
+        "fallback",
+      ),
+    ).toMatch(/confirm your email address/i);
   });
 
   it("redacts credentials from technical details and limits their length", () => {

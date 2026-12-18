@@ -77,8 +77,11 @@ export function friendlyErrorMessage(cause: unknown, fallback: string): string {
   const message = unwrapIpcErrorMessage(raw);
   if (!message) return fallback;
 
-  if (/failed to fetch|networkerror|network request failed|load failed|econnrefused|enotfound|etimedout/i.test(message)) {
+  if (/failed to fetch|fetch failed|networkerror|network request failed|load failed|econnrefused|enotfound|etimedout/i.test(message)) {
     return "VEYRA could not reach the service. Check your internet connection, then try again. Local features keep working offline.";
+  }
+  if (/platform request failed \(5\d\d\)|service unavailable|bad gateway|gateway timeout/i.test(message)) {
+    return "VEYRA Platform is temporarily unavailable. Try again in a moment. Local features keep working offline.";
   }
   if (/aborterror|aborted|timed out|timeout/i.test(message)) {
     return "That took too long to respond. Try again — if it keeps happening, check your connection.";
@@ -92,11 +95,11 @@ export function friendlyErrorMessage(cause: unknown, fallback: string): string {
   if (/ipc sender|untrusted renderer|sender.*destroyed/i.test(message)) {
     return "VEYRA could not verify this request. Restart the app and try again.";
   }
-  if (/invalid email or password|invalid credentials|invalid login credentials|user not found|email not found/i.test(message)) {
-    return "The email or password you entered is incorrect. Check them and try again.";
-  }
   if (/email[_ ]?not[_ ]?confirmed|confirm your email|email address before signing in/i.test(message)) {
     return "Confirm your email address before signing in. Check your inbox for the confirmation link.";
+  }
+  if (/invalid email or password|invalid credentials|invalid login credentials|user not found|email not found/i.test(message)) {
+    return "The email or password you entered is incorrect. Check them and try again.";
   }
   if (/user already registered|already registered|already exists/i.test(message)) {
     return "An account with this email already exists. Sign in instead, or reset your password if needed.";
@@ -110,7 +113,10 @@ export function friendlyErrorMessage(cause: unknown, fallback: string): string {
   if (/unauthorized|session expired|401|403|device revoked|not authorized/i.test(message)) {
     return "Your VEYRA session is no longer active. Sign in again from the Account page, then retry.";
   }
-  return redactSensitive(message).slice(0, 320);
+  // Never surface an unmapped raw IPC/server error in the UI: it can contain
+  // implementation details. Callers pass an action-specific fallback and the
+  // redacted technical details remain available behind explicit disclosure.
+  return fallback;
 }
 
 export function isDesktopAvailable(): boolean {
