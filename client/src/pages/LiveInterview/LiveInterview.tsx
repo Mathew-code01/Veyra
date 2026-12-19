@@ -319,7 +319,12 @@ export function LiveInterview() {
         );
       } else {
         setAudioActive(false);
-        setAudioStatus(result?.error?.message ?? "Microphone capture could not be started.");
+        setAudioStatus(
+          friendlyErrorMessage(
+            result?.error,
+            "Microphone capture could not be started. Check microphone permissions and try again.",
+          ),
+        );
       }
     } catch (cause) {
       setAudioActive(false);

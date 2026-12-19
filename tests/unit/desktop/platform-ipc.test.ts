@@ -491,6 +491,43 @@ describe("Platform IPC — session refresh", () => {
     expect(account.profile).toMatchObject({ id: "user-1", email: "user@example.com" });
     expect(account.authorization).toBe("authorized");
   });
+
+  it("prefers the Platform /auth/me emailConfirmed state over a stale cached session", async () => {
+    const store = new FakeCredentialStore();
+    store.entries.set(
+      sessionKey,
+      storedSession({
+        user: { id: "user-1", email: "user@example.com", emailConfirmed: false },
+      }),
+    );
+    const { invoke } = setup(store);
+    fetchMock.mockImplementation(async (input: FetchInput) => {
+      const url = requestUrl(input);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return jsonResponse({
+          profile: {
+            id: "user-1",
+            email: "user@example.com",
+            emailConfirmed: true,
+          },
+        });
+      }
+      if (url.endsWith("/api/v1/devices")) {
+        return jsonResponse({
+          devices: [
+            { id: "device-1", installationId: "install-1", isAuthorized: true, isRevoked: false },
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const account = (await invoke(IPC_CHANNELS.PLATFORM_REFRESH_ACCOUNT)) as {
+      user: { emailConfirmed: boolean };
+    };
+
+    expect(account.user.emailConfirmed).toBe(true);
+  });
 });
 
 describe("Platform IPC — sign out and revocation", () => {

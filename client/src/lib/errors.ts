@@ -49,6 +49,21 @@ export function technicalDetails(cause: unknown): string | undefined {
 }
 
 /**
+ * Electron wraps errors thrown from ipcMain.handle in a prefix like
+ * `Error invoking remote method 'platform:sign-in': Error: ...`. Strip that
+ * transport noise before matching user-facing copy so the real Platform
+ * message is classified instead of shown raw.
+ */
+function unwrapIpcErrorMessage(message: string): string {
+  return message
+    .replace(
+      /^(?:Error:\s*)?Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i,
+      "",
+    )
+    .trim();
+}
+
+/**
  * Friendly message for the user. Network failures, unavailable desktop bridge
  * errors and empty failures are mapped to copy that explains what to do next.
  */
@@ -59,14 +74,20 @@ export function friendlyErrorMessage(cause: unknown, fallback: string): string {
       : typeof cause === "string"
         ? cause
         : "";
-  const message = raw.trim();
+  const message = unwrapIpcErrorMessage(raw);
   if (!message) return fallback;
 
-  if (/failed to fetch|networkerror|network request failed|load failed|econnrefused|enotfound|etimedout/i.test(message)) {
+  if (/failed to fetch|fetch failed|networkerror|network request failed|load failed|econnrefused|enotfound|etimedout/i.test(message)) {
     return "VEYRA could not reach the service. Check your internet connection, then try again. Local features keep working offline.";
+  }
+  if (/platform request failed \(5\d\d\)|service unavailable|bad gateway|gateway timeout/i.test(message)) {
+    return "VEYRA Platform is temporarily unavailable. Try again in a moment. Local features keep working offline.";
   }
   if (/aborterror|aborted|timed out|timeout/i.test(message)) {
     return "That took too long to respond. Try again — if it keeps happening, check your connection.";
+  }
+  if (/navigator\.mediaDevices is not available|media devices? (?:is|are) unavailable|microphone capture is unavailable/i.test(message)) {
+    return "Microphone capture is not available in this build of VEYRA Desktop. Use typed questions, or check microphone permissions and capture support with your administrator.";
   }
   if (/not available in this (build|environment)|bridge.*unavailable|desktop app only/i.test(message)) {
     return "This action needs VEYRA Desktop and the local bridge. Reopen the desktop app and try again.";
@@ -74,10 +95,28 @@ export function friendlyErrorMessage(cause: unknown, fallback: string): string {
   if (/ipc sender|untrusted renderer|sender.*destroyed/i.test(message)) {
     return "VEYRA could not verify this request. Restart the app and try again.";
   }
+  if (/email[_ ]?not[_ ]?confirmed|confirm your email|email address before signing in/i.test(message)) {
+    return "Confirm your email address before signing in. Check your inbox for the confirmation link.";
+  }
+  if (/invalid email or password|invalid credentials|invalid login credentials|user not found|email not found/i.test(message)) {
+    return "The email or password you entered is incorrect. Check them and try again.";
+  }
+  if (/user already registered|already registered|already exists/i.test(message)) {
+    return "An account with this email already exists. Sign in instead, or reset your password if needed.";
+  }
+  if (/too many requests|rate limit|429/i.test(message)) {
+    return "Too many attempts. Wait a moment and try again.";
+  }
+  if (/os-backed secure storage is unavailable|secure storage is unavailable/i.test(message)) {
+    return "Your system credential storage is unavailable, so sign-in is disabled to protect your account. Unlock or repair system keyring/keychain access, then restart VEYRA.";
+  }
   if (/unauthorized|session expired|401|403|device revoked|not authorized/i.test(message)) {
     return "Your VEYRA session is no longer active. Sign in again from the Account page, then retry.";
   }
-  return redactSensitive(message).slice(0, 320);
+  // Never surface an unmapped raw IPC/server error in the UI: it can contain
+  // implementation details. Callers pass an action-specific fallback and the
+  // redacted technical details remain available behind explicit disclosure.
+  return fallback;
 }
 
 export function isDesktopAvailable(): boolean {

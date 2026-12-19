@@ -356,9 +356,21 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
           const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64url')), decipher.final()]).toString('utf8');
           const payload = JSON.parse(plaintext) as { accessToken: string; refreshToken: string; expiresAt: number; user: unknown };
           if (!payload.accessToken || !payload.refreshToken || !(payload.expiresAt > Date.now())) throw new Error('The browser sign-in session expired. Start again.');
-          const identity = await request<{ profile: { id: string; email: string } }>('/api/v1/auth/me', {}, payload.accessToken);
+          const identity = await request<{
+            profile: {
+              id: string;
+              email: string;
+              emailConfirmed?: unknown;
+            };
+          }>('/api/v1/auth/me', {}, payload.accessToken);
           const claimed = payload.user && typeof payload.user === 'object' ? payload.user as Record<string, unknown> : {};
-          const user = safeUser({ ...identity.profile, emailConfirmed: claimed.emailConfirmed === true });
+          const user = safeUser({
+            ...identity.profile,
+            emailConfirmed:
+              typeof identity.profile.emailConfirmed === "boolean"
+                ? identity.profile.emailConfirmed
+                : claimed.emailConfirmed === true,
+          });
           const session: StoredSession = {
             accessToken: payload.accessToken, refreshToken: payload.refreshToken, expiresAt: payload.expiresAt,
             user, installationId: await installationId(),
@@ -467,7 +479,10 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
         ? safeUser({
             id: profileRecord.id,
             email: profileRecord.email,
-            emailConfirmed: session.user.emailConfirmed,
+            emailConfirmed:
+              typeof profileRecord.emailConfirmed === "boolean"
+                ? profileRecord.emailConfirmed
+                : session.user.emailConfirmed,
           })
         : session.user;
     return {

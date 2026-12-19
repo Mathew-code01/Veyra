@@ -79,6 +79,8 @@ export class AudioCaptureLifecycle {
 
   private readonly chunkListeners = new Set<(chunk: AudioChunk) => void>();
 
+  private readonly unsubscribeCapture: readonly (() => void)[];
+
   public constructor(options: AudioCaptureLifecycleOptions = {}) {
     this.capture = options.capture ?? new DesktopAudioCapture({
       deviceId: options.deviceId,
@@ -88,19 +90,23 @@ export class AudioCaptureLifecycle {
     this.deviceId = options.deviceId ?? null;
     this.format = options.format ?? { sampleRate: 16_000, channels: 1, sampleFormat: "pcm_s16le", bitDepth: 16 };
 
-    this.capture.onChunk((chunk) => {
-      for (const listener of this.chunkListeners) {
-        try { listener(chunk); } catch { /* chunk listeners must not break capture. */ }
-      }
-    });
-
-    this.capture.onError((error) => {
-      this._permission = "denied";
-      this.emitState();
-      for (const listener of this.errorListeners) {
-        try { listener(error); } catch { /* error listeners must not break capture. */ }
-      }
-    });
+    // Subscribe exactly once for the lifetime of the lifecycle. Registering
+    // again in start() would deliver every captured chunk twice, which
+    // duplicated transcript segments in the live runtime.
+    this.unsubscribeCapture = [
+      this.capture.onChunk((chunk) => {
+        for (const listener of this.chunkListeners) {
+          try { listener(chunk); } catch { /* chunk listeners must not break capture. */ }
+        }
+      }),
+      this.capture.onError((error) => {
+        this._permission = "denied";
+        this.emitState();
+        for (const listener of this.errorListeners) {
+          try { listener(error); } catch { /* error listeners must not break capture. */ }
+        }
+      }),
+    ];
   }
 
   public get state(): AudioCaptureLifecycleState {
@@ -186,12 +192,6 @@ export class AudioCaptureLifecycle {
       throw new Error("Audio capture is already running.");
     }
 
-    this.capture.onChunk((chunk) => {
-      for (const listener of this.chunkListeners) {
-        try { listener(chunk); } catch { /* chunk listeners must not break capture. */ }
-      }
-    });
-
     const captureEvents: AudioCaptureEvents = {
       ...events,
       onStarted: () => {
@@ -246,6 +246,9 @@ export class AudioCaptureLifecycle {
     this._disposed = true;
     if (this.capture.isCapturing) {
       try { await this.capture.stop(); } catch { /* best effort. */ }
+    }
+    for (const unsubscribe of this.unsubscribeCapture) {
+      try { unsubscribe(); } catch { /* listener cleanup must not break dispose. */ }
     }
     this._isPaused = false;
     this.emitState();

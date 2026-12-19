@@ -140,7 +140,13 @@ export function registerAudioRuntimeIpc(
       const consentGiven = input.consentGiven === true;
 
       const bridge = await getOrCreateBridge(sessionId, consentGiven);
-      await bridge.start();
+      try {
+        await bridge.start();
+      } catch (error) {
+        await bridge.dispose().catch(() => undefined);
+        removeBridge(sessionId);
+        throw error;
+      }
 
       return { success: true, data: bridge.state };
     } catch (error) {
@@ -174,6 +180,7 @@ export function registerAudioRuntimeIpc(
       }
 
       await handle.bridge.stop();
+      await handle.bridge.dispose();
       removeBridge(sessionId);
 
       return { success: true, data: { sessionId } };

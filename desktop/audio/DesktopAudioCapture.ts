@@ -106,8 +106,8 @@ export class DesktopAudioCapture implements AudioCapture {
           : null;
 
       if (audioContext) {
-        await audioContext.resume();
         this.audioContext = audioContext;
+        await audioContext.resume();
 
         this.sourceNode = audioContext.createMediaStreamSource(this.mediaStream);
 
@@ -117,12 +117,9 @@ export class DesktopAudioCapture implements AudioCapture {
         );
 
         // Use ScriptProcessorNode for broad compatibility in Electron/Chrome contexts.
-        const processor =
-          audioContext.createScriptProcessor
-            ? audioContext.createScriptProcessor(bufferSize, 1, 1)
-            : audioContext.createScriptProcessor
-                ? audioContext.createScriptProcessor(bufferSize, 1, 1)
-                : null;
+        const processor = audioContext.createScriptProcessor
+          ? audioContext.createScriptProcessor(bufferSize, 1, 1)
+          : null;
 
         if (processor) {
           processor.onaudioprocess = (event: AudioProcessingEvent) => {
@@ -167,6 +164,7 @@ export class DesktopAudioCapture implements AudioCapture {
       events.onStarted?.();
     } catch (error) {
       this._isCapturing = false;
+      await this.releaseResources();
 
       const normalized =
         error instanceof Error ? error : new Error(String(error));
@@ -183,31 +181,57 @@ export class DesktopAudioCapture implements AudioCapture {
     }
 
     try {
-      if (this.processorNode) {
-        this.processorNode.disconnect();
-        this.processorNode = null;
-      }
-
-      if (this.sourceNode) {
-        this.sourceNode.disconnect();
-        this.sourceNode = null;
-      }
-
-      if (this.audioContext) {
-        await this.audioContext.close();
-        this.audioContext = null;
-      }
-
-      if (this.mediaStream) {
-        const tracks = this.mediaStream.getTracks();
-        for (const track of tracks) {
-          track.stop();
-        }
-        this.mediaStream = null;
-      }
+      await this.releaseResources();
     } finally {
       this._isCapturing = false;
       this._isPaused = false;
+    }
+  }
+
+  /**
+   * Stop all tracks and close the audio context. Used by both stop() and
+   * failed start() attempts so a partially created stream never leaves the
+   * microphone recording after an error.
+   */
+  private async releaseResources(): Promise<void> {
+    if (this.processorNode) {
+      try {
+        this.processorNode.onaudioprocess = null;
+        this.processorNode.disconnect();
+      } catch {
+        // Disconnect failures must not block resource cleanup.
+      }
+      this.processorNode = null;
+    }
+
+    if (this.sourceNode) {
+      try {
+        this.sourceNode.disconnect();
+      } catch {
+        // Disconnect failures must not block resource cleanup.
+      }
+      this.sourceNode = null;
+    }
+
+    if (this.audioContext) {
+      try {
+        await this.audioContext.close();
+      } catch {
+        // Closing an already-closed context is harmless.
+      }
+      this.audioContext = null;
+    }
+
+    if (this.mediaStream) {
+      const tracks = this.mediaStream.getTracks();
+      for (const track of tracks) {
+        try {
+          track.stop();
+        } catch {
+          // Track cleanup is best effort.
+        }
+      }
+      this.mediaStream = null;
     }
   }
 
