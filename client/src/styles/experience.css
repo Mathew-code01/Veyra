@@ -198,12 +198,38 @@
   backdrop-filter: blur(24px) saturate(1.1);
 }
 
+.veyra-dialog-scrim {
+  animation: veyra-fade-in 180ms var(--veyra-ease-out) both;
+}
+
+.veyra-dialog-panel {
+  animation: veyra-dialog-in 240ms var(--veyra-ease-out) both;
+}
+
+@keyframes veyra-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes veyra-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .veyra-enter,
   .veyra-stagger > *,
   .veyra-skeleton::after,
   .veyra-success-mark,
-  .veyra-dialog-enter {
+  .veyra-dialog-enter,
+  .veyra-dialog-scrim,
+  .veyra-dialog-panel {
     animation: none !important;
   }
 
