@@ -378,7 +378,7 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
           await writeStored(session);
           const registered = await registerDevice();
           const account = await refreshAccount();
-          if (account.authorization !== 'authorized') throw new Error(account.authorization === 'revoked' ? 'This Desktop device has been revoked. Remove it from your Website account and register again.' : 'This device is not yet authorized by VEYRA Platform. Try again or check your device limit.');
+          if (account.authorization !== 'authorized') throw new Error(account.authorization === 'revoked' ? 'This Desktop device has been revoked. Remove it from your Website account and register again.' : 'This device is not yet authorized by VEYRA Platform. Approve it in your VEYRA Website account under Devices, then refresh.');
           return { authenticated: true as const, user, deviceId: registered.deviceId };
         }
         throw new Error('Sign-in timed out. Return to VEYRA Desktop and try again.');
@@ -532,7 +532,7 @@ export function registerPlatformIpc(options: PlatformIpcOptions): () => void {
   };
 
   const openWebsite = async (destination: unknown) => {
-    const paths: Record<string, string> = { account: '/dashboard/settings', billing: '/dashboard/billing' };
+    const paths: Record<string, string> = { account: '/dashboard/settings', billing: '/dashboard/billing', devices: '/dashboard/devices' };
     if (typeof destination !== 'string' || !Object.hasOwn(paths, destination)) throw new Error('Website destination is not available.');
     const url = new URL(paths[destination], websiteUrl);
     await shell.openExternal(url.toString());

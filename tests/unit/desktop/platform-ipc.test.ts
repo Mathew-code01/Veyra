@@ -233,6 +233,28 @@ describe("Platform IPC — sender and configuration validation", () => {
     expect(serialized).not.toContain("access-valid");
     expect(serialized).not.toContain("refresh-valid");
   });
+
+  it("opens the allowlisted Website device approval page", async () => {
+    const store = new FakeCredentialStore();
+    const { invoke } = setup(store);
+
+    await expect(
+      invoke(IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, "devices"),
+    ).resolves.toEqual({ opened: true });
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      `${WEBSITE_URL}/dashboard/devices`,
+    );
+  });
+
+  it("rejects website destinations outside the allowlist", async () => {
+    const store = new FakeCredentialStore();
+    const { invoke } = setup(store);
+
+    await expect(
+      invoke(IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, "admin/devices"),
+    ).rejects.toThrow(/not available/i);
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
 });
 
 describe("Platform IPC — email sign-in", () => {
@@ -759,7 +781,7 @@ describe("Platform IPC — browser sign-in", () => {
     const { invoke } = setup(store);
 
     await expect(invoke(IPC_CHANNELS.PLATFORM_BROWSER_SIGN_IN)).rejects.toThrow(
-      /not yet authorized/i,
+      /not yet authorized.*Website/i,
     );
   });
 

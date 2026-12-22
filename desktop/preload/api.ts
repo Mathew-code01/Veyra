@@ -1008,7 +1008,7 @@ export const api: VeyraDesktopAPI = Object.freeze({
     cancelBrowserSignIn: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_CANCEL_BROWSER_SIGN_IN),
     updateProfile: (profile: { displayName?: string; locale?: string }) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_UPDATE_PROFILE, profile),
     setAiModes: (modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_SET_AI_MODES, modes),
-    openWebsite: (destination: "account" | "billing") => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, destination),
+    openWebsite: (destination: "account" | "billing" | "devices") => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, destination),
   }),
   overlay: Object.freeze({
     show: (request?: { readonly sessionId?: string }): Promise<{ readonly success: boolean; readonly error?: Error }> =>
