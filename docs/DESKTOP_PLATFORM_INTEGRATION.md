@@ -23,7 +23,7 @@ This document describes the integration that actually exists in the code. It doe
 - **Refresh / expiry:** expiry timestamps tolerate invalid `expiresIn`; refresh is single-flight to protect rotating refresh tokens. A definitive 401/403 from refresh deletes only the Platform session envelope (installation ID and BYOK credentials stay). Transient network/5xx errors preserve the session.
 - **Logout / revocation:** logout calls `POST /api/v1/auth/logout` best effort with the access token, then always deletes the local session envelope. Device registration uses a stable installation ID; `refreshAccount()` reports `authorized`, `pending`, `revoked`, or `not_registered` from Platform device data. Optional account endpoints degrade independently.
 - **Account/usage display:** `refreshAccount()` reads profile, devices, entitlements, subscription, credits, usage, cloud allowance, AI modes, provider credential metadata, and pricing region from Platform. The renderer cannot supply authoritative plan, credit, user, or device IDs. Profile edits validate display name (≤100 chars) and locale (`xx` / `xx-XX`); AI mode changes are validated before sending.
-- **External links:** `openWebsite` only opens allowlisted account/billing paths on the configured website origin. Packaged builds default to `https://veyra-platform.onrender.com` and `https://veyra-al.vercel.app`; non-local URLs must be HTTPS.
+- **External links:** `openWebsite` only opens allowlisted account/billing/devices paths on the configured website origin. Packaged builds default to `https://veyra-platform.onrender.com` and `https://veyra-al.vercel.app`; non-local URLs must be HTTPS.
 
 ## Automated verification (mocked, no real credentials)
 

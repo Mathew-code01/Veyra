@@ -692,7 +692,7 @@ export interface VeyraPlatformApi {
   cancelBrowserSignIn(): Promise<{ cancelled: boolean }>;
   updateProfile(profile: { displayName?: string; locale?: string }): Promise<unknown>;
   setAiModes(modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }): Promise<{ ok: boolean; modes?: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } }>;
-  openWebsite(destination: "account" | "billing"): Promise<{ opened: boolean }>;
+  openWebsite(destination: "account" | "billing" | "devices"): Promise<{ opened: boolean }>;
   refreshAccount(): Promise<{
     user: { id: string; email: string; emailConfirmed: boolean };
     profile: Record<string, unknown>;
