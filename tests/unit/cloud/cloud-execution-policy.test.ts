@@ -272,4 +272,20 @@ describe("CloudExecutionPolicy at CloudGateway", () => {
     ).rejects.toBeInstanceOf(CloudError);
     expect(provider.execute).not.toHaveBeenCalled();
   });
+
+  it("reports configured model classifications and defaults unknown models to UNKNOWN", () => {
+    const policy = new CloudExecutionPolicy({
+      externalProcessingAllowed: true,
+      models: {
+        [cloudModelPolicyKey(providerId, modelId)]: { classification: "PAID" },
+      },
+    });
+
+    expect(policy.getModelClassification(providerId, modelId)).toBe("PAID");
+    expect(policy.getModelClassification(providerId, "other-model")).toBe("UNKNOWN");
+    expect(policy.getModelClassification("", modelId)).toBe("UNKNOWN");
+    expect(
+      new CloudExecutionPolicy().getModelClassification(providerId, modelId),
+    ).toBe("UNKNOWN");
+  });
 });

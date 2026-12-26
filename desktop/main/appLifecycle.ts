@@ -502,7 +502,9 @@ async function initializeApplicationServices(): Promise<void> {
     runtimeAIManager.registerCloudAIProviderFromGateway(cloudGateway, {
       providerId: provider.id,
 
-      name: provider.name,
+      // Canonical cloud:<providerId> naming matches AIRequest/AIResponse docs
+      // and the provider name resolved by the interview runtime.
+      name: `cloud:${provider.id}`,
 
       replaceExisting: true,
     });
@@ -767,6 +769,8 @@ async function initializeApplicationServices(): Promise<void> {
     authorizeStart: () => authorizeSessionStart("practice.start"),
     ipcMain,
   });
+  const providerSettingsRepository = new ProviderSettingsRepository();
+
   interviewRuntime = new UnifiedInterviewRuntime({
     interviewIntelligence,
     sessionRepository: sessionRepo,
@@ -775,6 +779,7 @@ async function initializeApplicationServices(): Promise<void> {
     memoryRepository,
     contextManager,
     aiManager: runtimeAIManager,
+    providerSettingsRepository,
     resolveProfileId: () => activeProfileService.getActiveProfile(),
     retrieveCandidateContext: async (_profileId, candidateId, _query, signal) => {
       if (!candidateService || !candidateId) return [];
@@ -858,7 +863,7 @@ async function initializeApplicationServices(): Promise<void> {
   cleanupProvidersIpc = registerProvidersIpc({
     credentialStore: credentialStore!,
 
-    settingsRepository: new ProviderSettingsRepository(),
+    settingsRepository: providerSettingsRepository,
 
     cloudRegistry,
 

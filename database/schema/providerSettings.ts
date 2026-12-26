@@ -15,6 +15,13 @@ import { profiles } from "./profiles";
 
 export type AiExecutionMode = "local-only" | "cloud-only" | "hybrid";
 
+/**
+ * Reserved provider_settings row id used to persist the profile-wide
+ * execution mode. Kept in the schema layer so main-process IPC and the
+ * interview runtime resolve the same setting.
+ */
+export const EXECUTION_MODE_PROVIDER_ID = "__execution_mode__";
+
 export interface ProviderSettingRow {
   readonly id: string;
   readonly profileId: string;

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 import { InterviewIntelligence } from "../../../core/interview/services/InterviewIntelligence";
@@ -8,7 +8,10 @@ import { QuestionRepository } from "../../../database/repositories/questionRepos
 import { AnswerRepository } from "../../../database/repositories/answerRepository";
 import { createTestDatabase, destroyTestDatabase, getTestDatabase } from "../../helpers/database";
 import { QuestionBoundaryDetector } from "../../../core/interview/live/QuestionBoundaryDetector";
-import { LiveGuidanceEngine } from "../../../core/interview/live/LiveGuidanceEngine";
+import {
+  LiveGuidanceEngine,
+  type GuidanceRuntime,
+} from "../../../core/interview/live/LiveGuidanceEngine";
 
 function insertProfile(id = "profile-1", name = "Test Profile") {
   const db = getTestDatabase().sqlite;
@@ -170,5 +173,75 @@ describe("LiveGuidanceEngine", () => {
         signal: ac.signal,
       }),
     ).rejects.toThrow();
+  });
+
+  it("defaults to no AI generation and forwards explicit AI settings to the runtime", async () => {
+    const processQuestion = vi.fn(async (input: any) => ({
+      questionId: "q-1",
+      questionText: input.text,
+      domain: { primaryDomain: "general", confidence: 0.5 },
+      understanding: { assessedCompetencies: [], coreIntent: "intent" },
+      guidance: {
+        headline: "headline",
+        talkingPoints: ["point"],
+        cautions: [],
+        structure: ["Situation"],
+      },
+      evidence: [],
+      provenance: {
+        candidateEvidenceIds: [],
+        memoryIds: [],
+        contextIds: [],
+        factsGrounded: false,
+        assumptions: [],
+        missingInformation: [],
+      },
+      followUps: [],
+      confidence: 0.6,
+      ...(input.generateAI
+        ? {
+            ai: {
+              executed: true,
+              provider: input.aiProvider ?? "local",
+              model: "gemini-2.5-flash",
+              text: "ai guidance",
+            },
+          }
+        : {}),
+    }));
+    const runtime = { processQuestion } as unknown as GuidanceRuntime;
+
+    const defaultEngine = new LiveGuidanceEngine({
+      runtime,
+      detector: new QuestionBoundaryDetector(),
+    });
+    const localGuidance = await defaultEngine.produceGuidance({
+      sessionId: "s-1",
+      questionText: "Tell me about a project.",
+    });
+    expect(processQuestion).toHaveBeenLastCalledWith(
+      expect.objectContaining({ generateAI: false, aiProvider: undefined }),
+    );
+    expect(localGuidance?.ai).toBeUndefined();
+
+    const aiEngine = new LiveGuidanceEngine({
+      runtime,
+      detector: new QuestionBoundaryDetector(),
+      generateAI: true,
+      aiProvider: "cloud:gemini",
+    });
+    const aiGuidance = await aiEngine.produceGuidance({
+      sessionId: "s-1",
+      questionText: "Describe a hard debugging session.",
+    });
+    expect(processQuestion).toHaveBeenLastCalledWith(
+      expect.objectContaining({ generateAI: true, aiProvider: "cloud:gemini" }),
+    );
+    expect(aiGuidance?.ai).toEqual({
+      executed: true,
+      provider: "cloud:gemini",
+      model: "gemini-2.5-flash",
+      text: "ai guidance",
+    });
   });
 });

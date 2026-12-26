@@ -12,6 +12,8 @@ import type { SessionRepository } from "../../../database/repositories/sessionRe
 import type { QuestionRepository } from "../../../database/repositories/questionRepository";
 import type { AnswerRepository } from "../../../database/repositories/answerRepository";
 import type { MemoryRepository } from "../../../database/repositories/memoryRepository";
+import type { ProviderSettingsRepository } from "../../../database/repositories/providerSettingsRepository";
+import { resolveAIExecutionPreference } from "../../ai/AIExecutionPreferences";
 import type { PracticeSessionReport, SessionMode, SessionStatus } from "../../../database/schema/sessions";
 import type {
   AnswerEvaluation,
@@ -102,6 +104,7 @@ export interface UnifiedInterviewRuntimeOptions {
   readonly memoryRepository?: MemoryRepository;
   readonly contextManager?: ContextManager;
   readonly aiManager?: AIManager;
+  readonly providerSettingsRepository?: ProviderSettingsRepository;
   readonly resolveProfileId?: () => string | undefined;
   readonly retrieveCandidateContext?: (
     profileId: string,
@@ -286,6 +289,7 @@ export class UnifiedInterviewRuntime {
 
     const ai = await this.maybeGenerateAI({
       sessionId: input.sessionId,
+      profileId: state.profileId,
       questionText,
       intelligence,
       domain,
@@ -578,6 +582,7 @@ export class UnifiedInterviewRuntime {
 
   private async maybeGenerateAI(input: {
     readonly sessionId: string;
+    readonly profileId: string;
     readonly questionText: string;
     readonly intelligence: { analysis: InterviewAnalysis; aiRequest?: AIRequest; prompt?: unknown; context?: { text?: string } };
     readonly domain: InterviewDomainClassification;
@@ -592,13 +597,25 @@ export class UnifiedInterviewRuntime {
     if (!this.options.aiManager) {
       return { executed: false, unavailableReason: "AI manager is not configured." };
     }
+    const execution = resolveAIExecutionPreference({
+      repository: this.options.providerSettingsRepository,
+      profileId: input.profileId,
+      requestedProvider: input.provider,
+    });
+    if (!execution.ok) {
+      return {
+        executed: false,
+        provider: input.provider,
+        unavailableReason: execution.reason,
+      };
+    }
     this.throwIfAborted(input.signal);
 
     const evidenceText = input.evidence.map((e) => `- [${e.source}${e.verified ? ",verified" : ""}] ${e.text}`).join("\n").slice(0, 4000);
     const request: AIRequest = {
       requestId: input.requestId ?? randomUUID(),
-      provider: input.provider ?? "local",
-      model: undefined,
+      provider: execution.providerName,
+      model: execution.model,
       messages: [
         {
           role: "system",
@@ -621,7 +638,7 @@ export class UnifiedInterviewRuntime {
     } as AIRequest;
 
     try {
-      const response = await this.options.aiManager.generate(request.provider ?? "local", request);
+      const response = await this.options.aiManager.generate(execution.providerName, request);
       const text = (response as any)?.text ?? (response as any)?.content ?? "";
       return {
         executed: true,

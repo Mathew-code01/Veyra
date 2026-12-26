@@ -12,7 +12,10 @@ import type { CloudProvider } from "../../../core/cloud/CloudProvider";
 
 import { CloudProviderRegistry } from "../../../core/cloud/CloudProviderRegistry";
 
-import type { CloudExecutionPolicy } from "../../../core/cloud/CloudExecutionPolicy";
+import {
+  CloudExecutionPolicy,
+  cloudModelPolicyKey,
+} from "../../../core/cloud/CloudExecutionPolicy";
 
 import type { ActiveProfileResolver } from "../../../desktop/main/activeProfile";
 
@@ -451,6 +454,64 @@ describe("registerProvidersIpc", () => {
       expect(result.data.verified).toBe(false);
       expect(result.data.status).toBe("unavailable");
     }
+  });
+
+  it("reports model classifications from the execution policy instead of hard-coded UNKNOWN", async () => {
+    const registry = new CloudProviderRegistry();
+    registry.register(
+      makeProvider("gemini", "Google Gemini", [
+        {
+          modelId: "gemini-2.5-flash",
+          displayName: "Gemini 2.5 Flash",
+          capabilities: { textGeneration: true },
+        },
+        {
+          modelId: "gemini-3.1-pro-preview",
+          displayName: "Gemini 3.1 Pro Preview",
+          capabilities: { textGeneration: true },
+        },
+      ]),
+    );
+    const policy = new CloudExecutionPolicy({
+      externalProcessingAllowed: true,
+      models: {
+        [cloudModelPolicyKey("gemini", "gemini-2.5-flash")]: {
+          classification: "FREE_CONFIRMED",
+        },
+      },
+    });
+    const ipcMain = makeIpcMain();
+
+    registerProvidersIpc({
+      credentialStore: makeCredentialStore(),
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: policy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      ipcMain,
+    });
+
+    const statusHandler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_GET_STATUS,
+    ) as (event: unknown, request?: unknown) => Promise<any>;
+    const status = await statusHandler({ sender: makeSender() }, undefined);
+    expect(status.success).toBe(true);
+    expect(status.data.providers[0].models).toEqual([
+      expect.objectContaining({ modelId: "gemini-2.5-flash", classification: "FREE_CONFIRMED" }),
+      expect.objectContaining({ modelId: "gemini-3.1-pro-preview", classification: "UNKNOWN" }),
+    ]);
+
+    const listHandler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_LIST_MODELS,
+    ) as (event: unknown, request?: unknown) => Promise<any>;
+    const listed = await listHandler(
+      { sender: makeSender() },
+      { providerId: "gemini" },
+    );
+    expect(listed.success).toBe(true);
+    expect(listed.data.models[0].classification).toBe("FREE_CONFIRMED");
+    expect(listed.data.models[1].classification).toBe("UNKNOWN");
   });
 
   it("set-preferred-model persists the model selection", async () => {

@@ -7,6 +7,8 @@ import { SessionRepository } from "../../../database/repositories/sessionReposit
 import { QuestionRepository } from "../../../database/repositories/questionRepository";
 import { AnswerRepository } from "../../../database/repositories/answerRepository";
 import { MemoryRepository } from "../../../database/repositories/memoryRepository";
+import { ProviderSettingsRepository } from "../../../database/repositories/providerSettingsRepository";
+import { EXECUTION_MODE_PROVIDER_ID } from "../../../database/schema/providerSettings";
 import type { AIManager } from "../../../core/ai/AIManager";
 import {
   createTestDatabase,
@@ -256,5 +258,178 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
       source: "voice_transcript",
       signal: ac.signal,
     })).rejects.toThrow();
+  });
+
+  it("routes AI generation through the persisted execution mode and preferred model", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+    const settings = new ProviderSettingsRepository();
+    settings.save({
+      id: "setting-mode",
+      profileId: "profile-1",
+      providerId: EXECUTION_MODE_PROVIDER_ID,
+      preferredModel: null,
+      executionMode: "hybrid",
+    });
+    settings.save({
+      id: "setting-gemini",
+      profileId: "profile-1",
+      providerId: "gemini",
+      preferredModel: "gemini-2.5-flash",
+      executionMode: "hybrid",
+    });
+
+    const calls: Array<{ provider: string; request: any }> = [];
+    const aiManager = makeMockAiManager({
+      generate: async (provider: string, request: any) => {
+        calls.push({ provider, request });
+        return {
+          type: "text_generation",
+          text: "Grounded answer",
+          metadata: {
+            provider,
+            model: request.model ?? "local-model",
+            requestId: request.requestId,
+            latencyMs: 2,
+          },
+        };
+      },
+    });
+
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager,
+      providerSettingsRepository: settings,
+      resolveProfileId: () => "profile-1",
+    });
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      mode: "live",
+      targetRole: "Engineer",
+    });
+    await runtime.startSession(session.sessionId);
+
+    const res = await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Tell me about a difficult migration.",
+      source: "typed",
+      generateAI: true,
+      aiProvider: "gemini",
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].provider).toBe("cloud:gemini");
+    expect(calls[0].request.provider).toBe("cloud:gemini");
+    expect(calls[0].request.model).toBe("gemini-2.5-flash");
+    expect(res.ai).toMatchObject({
+      executed: true,
+      provider: "cloud:gemini",
+      model: "gemini-2.5-flash",
+      text: "Grounded answer",
+    });
+  });
+
+  it("defaults to local execution and blocks cloud requests under local-only mode", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+
+    const calls: Array<{ provider: string; request: any }> = [];
+    const aiManager = makeMockAiManager({
+      generate: async (provider: string, request: any) => {
+        calls.push({ provider, request });
+        return {
+          type: "text_generation",
+          text: "Local answer",
+          metadata: {
+            provider,
+            model: request.model ?? "local-model",
+            requestId: request.requestId,
+            latencyMs: 1,
+          },
+        };
+      },
+    });
+
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager,
+      providerSettingsRepository: new ProviderSettingsRepository(),
+      resolveProfileId: () => "profile-1",
+    });
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      mode: "live",
+      targetRole: "Engineer",
+    });
+    await runtime.startSession(session.sessionId);
+
+    const local = await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Describe your strongest technical skill.",
+      source: "typed",
+      generateAI: true,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].provider).toBe("local");
+    expect(calls[0].request.model).toBeUndefined();
+    expect(local.ai?.executed).toBe(true);
+
+    const blocked = await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Tell me about a difficult migration.",
+      source: "typed",
+      generateAI: true,
+      aiProvider: "gemini",
+    });
+    expect(calls).toHaveLength(1);
+    expect(blocked.ai?.executed).toBe(false);
+    expect(blocked.ai?.unavailableReason).toMatch(/local-only/i);
+  });
+
+  it("refuses cloud-only execution when no cloud model is configured", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+    const settings = new ProviderSettingsRepository();
+    settings.save({
+      id: "setting-mode",
+      profileId: "profile-1",
+      providerId: EXECUTION_MODE_PROVIDER_ID,
+      preferredModel: null,
+      executionMode: "cloud-only",
+    });
+
+    const generate = vi.fn();
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager: makeMockAiManager({ generate }),
+      providerSettingsRepository: settings,
+      resolveProfileId: () => "profile-1",
+    });
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      mode: "live",
+      targetRole: "Engineer",
+    });
+    await runtime.startSession(session.sessionId);
+
+    const res = await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Tell me about a difficult migration.",
+      source: "typed",
+      generateAI: true,
+    });
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(res.ai?.executed).toBe(false);
+    expect(res.ai?.unavailableReason).toMatch(/cloud-only/i);
   });
 });

@@ -47,6 +47,26 @@ export class CloudExecutionPolicy {
     this.now = options.now ?? Date.now;
   }
 
+  /**
+   * Return the configured cost classification for a model without authorizing
+   * execution. Models absent from the policy are reported as UNKNOWN, which is
+   * also the classification used by authorize() when denying them.
+   */
+  public getModelClassification(
+    providerId: string,
+    modelId: string,
+  ): CloudModelCostClassification {
+    const normalizedProviderId = providerId.trim();
+    const normalizedModelId = modelId.trim();
+    if (!normalizedProviderId || !normalizedModelId) {
+      return "UNKNOWN";
+    }
+    return (
+      this.models[cloudModelPolicyKey(normalizedProviderId, normalizedModelId)]
+        ?.classification ?? "UNKNOWN"
+    );
+  }
+
   public authorize(providerId: string, request: CloudRequest): void {
     if (!this.externalProcessingAllowed) {
       throw this.denialError(
