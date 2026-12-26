@@ -30,7 +30,10 @@ import type { ActiveProfileResolver } from "../main/activeProfile";
 
 import { ProviderSettingsRepository } from "../../database/repositories/providerSettingsRepository";
 
-import type { AiExecutionMode } from "../../database/schema/providerSettings";
+import {
+  EXECUTION_MODE_PROVIDER_ID,
+  type AiExecutionMode,
+} from "../../database/schema/providerSettings";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
@@ -149,7 +152,7 @@ export interface RegisterProvidersIpcOptions {
   readonly ipcMain: IpcMain;
 }
 
-const APP_SETTINGS_PROVIDER_ID = "__execution_mode__";
+const APP_SETTINGS_PROVIDER_ID = EXECUTION_MODE_PROVIDER_ID;
 
 function assertValidIpcSender(event: IpcMainInvokeEvent): void {
   if (event.sender.isDestroyed()) {
@@ -269,7 +272,10 @@ export function registerProvidersIpc(
 
         displayName: model.displayName,
 
-        classification: "UNKNOWN" as const,
+        classification: cloudExecutionPolicy.getModelClassification(
+          provider.id,
+          model.modelId,
+        ),
 
         capabilities: {
           text: model.capabilities?.textGeneration ?? false,
@@ -635,7 +641,10 @@ export function registerProvidersIpc(
 
             displayName: model.displayName,
 
-            classification: "UNKNOWN" as const,
+            classification: cloudExecutionPolicy.getModelClassification(
+              provider.id,
+              model.modelId,
+            ),
 
             capabilities: {
               text: model.capabilities?.textGeneration ?? false,

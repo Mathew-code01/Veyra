@@ -52,6 +52,7 @@ export interface LiveGuidance {
   readonly assumptions: readonly string[];
   readonly missingInformation: readonly string[];
   readonly generatedAt: number;
+  readonly ai?: InterviewRuntimeResponse["ai"];
 }
 
 export interface GuidanceRuntime {
@@ -60,6 +61,7 @@ export interface GuidanceRuntime {
     readonly text: string;
     readonly source: string;
     readonly generateAI?: boolean;
+    readonly aiProvider?: string;
     readonly signal?: AbortSignal;
   }): Promise<InterviewRuntimeResponse>;
 }
@@ -73,6 +75,19 @@ export interface LiveGuidanceEngineOptions {
    * Default: 1000.
    */
   readonly debounceMs?: number;
+
+  /**
+   * Whether live guidance should request AI generation. Defaults to false;
+   * the runtime still enforces the profile's execution mode and preferred
+   * provider model, and CloudExecutionPolicy remains the cloud authority.
+   */
+  readonly generateAI?: boolean;
+
+  /**
+   * Optional cloud provider request (provider id or cloud:<id>) forwarded to
+   * the runtime. Ignored by the runtime when the execution mode is local-only.
+   */
+  readonly aiProvider?: string;
 }
 
 // ============================================================================
@@ -86,18 +101,26 @@ export class LiveGuidanceEngine {
 
   private readonly debounceMs: number;
 
+  private readonly generateAI: boolean;
+
+  private readonly aiProvider?: string;
+
   private readonly cache = new Map<string, { guidance: LiveGuidance; time: number }>();
 
   public constructor(options: LiveGuidanceEngineOptions) {
     this.runtime = options.runtime;
     this.detector = options.detector;
     this.debounceMs = Math.max(0, options.debounceMs ?? 1_000);
+    this.generateAI = options.generateAI === true;
+    this.aiProvider = options.aiProvider;
   }
 
   public async produceGuidance(input: {
     readonly sessionId: string;
     readonly questionText: string;
     readonly previousQuestion?: string;
+    readonly generateAI?: boolean;
+    readonly aiProvider?: string;
     readonly signal?: AbortSignal;
   }): Promise<LiveGuidance | null> {
     this.throwIfAborted(input.signal);
@@ -119,7 +142,8 @@ export class LiveGuidanceEngine {
       sessionId: input.sessionId,
       text: input.questionText,
       source: "voice_transcript",
-      generateAI: false,
+      generateAI: input.generateAI ?? this.generateAI,
+      aiProvider: input.aiProvider ?? this.aiProvider,
       signal: input.signal,
     });
 
@@ -143,6 +167,7 @@ export class LiveGuidanceEngine {
       assumptions: Object.freeze(response.provenance.assumptions),
       missingInformation: Object.freeze(response.provenance.missingInformation),
       generatedAt: Date.now(),
+      ...(response.ai ? { ai: response.ai } : {}),
     });
 
     this.cache.set(key, { guidance, time: Date.now() });
