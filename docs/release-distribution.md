@@ -55,7 +55,7 @@ Do not treat a CI artifact as a release. Do not publish a stable release from an
 
 ## Website downloads
 
-The homepage CTA, navigation Download button, footer Download link, and other desktop download CTAs route to `/download`. The page requests the latest non-prerelease GitHub Release, validates the attached manifest against the Release API's uploaded asset metadata, and offers branded `/download/{windows|macos|linux}` redirects. These redirect only to the exact validated asset URL; errors stay on VEYRA's site with a retry action. The site does not send customers to the repository or Release interface as a fallback. Linux formats remain manual choices; the page does not choose a package manager format for the visitor. macOS architecture selection remains manual because browsers do not reliably expose Apple Silicon vs Intel.
+The homepage CTA, navigation Download button, footer Download link, and other desktop download CTAs route to `/download`. The page requests the latest non-prerelease GitHub Release, validates the attached manifest against the Release API's uploaded asset metadata, and offers branded `/download/{windows|macos|linux}` redirects. These redirect only to the exact validated asset URL; errors stay on VEYRA's site with a retry action. For temporary API/manifest failures and download verification errors, the page also offers a safe external "View releases on GitHub" link (`target="_blank"`, `rel="noopener noreferrer"`). When no stable release exists yet (`not-found`), the page keeps the honest pre-launch state without that fallback. The release URL is passed server-side from the validated repository setting. Linux formats remain manual choices; the page does not choose a package manager format for the visitor. macOS architecture selection remains manual because browsers do not reliably expose Apple Silicon vs Intel.
 
 The website's server-side `VEYRA_DESKTOP_REPOSITORY` setting may select the GitHub repository (default `Mathew-code01/Veyra`). No manifest URL, download base URL, CDN, platform API, or cloud-storage secret is required.
 
@@ -63,6 +63,7 @@ The website's server-side `VEYRA_DESKTOP_REPOSITORY` setting may select the GitH
 
 - Packaged apps check after startup and every six hours when automatic checks are enabled. Settings offers a manual check and channel/automatic-check controls.
 - Updates download only after user consent. Progress and failures are surfaced. Installation requires a user action or previously approved install-on-quit and never bypasses active-session protection.
+- A downloaded, verified update stays ready to install across later no-update checks and transient check failures. Re-offering the same version keeps the downloaded state; channel switches reset offered/downloaded state and progress, and are rejected while checking, downloading, or installing.
 - A minimum version, when configured, is persisted after a successful update check. A required release blocks starting a new interview and directs the user to Settings > Updates; active sessions are not terminated. Offline users see an honest failure, and no new remote policy can be learned while offline.
 - The policy accepts only a version matching the updater metadata's release version and validates that it is no newer than that release. It cannot provide arbitrary commands or scripts. Package installation still depends on platform-native validation; SHA-256 is integrity data, not proof of publisher identity.
 - Windows NSIS is the supported Windows automatic update path. Windows portable updates manually. Do not disable `electron-updater` signature verification; unsigned previews cannot offer the same publisher authenticity as signed releases.
@@ -106,7 +107,7 @@ Review the completed CI run and release workflow before any tag or release appro
 - Run #203's signing logs explicitly reported Windows executables unsigned and macOS builds without the `CSC_LINK` secret; Intel and Apple silicon reports were both `signed=false`, `notarized=false`. Linux assets were integrity-hashed, but no publisher-signing claim was verified.
 - CI and the release verification job now fail on high or critical npm audit findings. The release tag workflow stages stable tags as drafts only; stable publication requires the separate manually dispatched workflow and founder approval. Early Access beta tags are published automatically after verification. Stable publication additionally requires signed Windows and signed/notarized Intel and Apple silicon Mac packages.
 - This disposition was recorded before publication. The first Early Access package version, `0.5.8-beta.1`, has since been published as a GitHub prerelease from `095844d` after the high/critical dependency audit passed and all assets were verified. Signing is accurately reported but is not a beta prerequisite. Stable publication remains separate and approval-gated.
-- Branded website redirects now select only validated published assets and do not expose the GitHub Release interface as an error fallback. Website API outages and missing releases leave customers on VEYRA with retry or pre-launch messaging.
+- Branded website redirects now select only validated published assets. Originally no GitHub Release fallback was exposed; the 2026-12-26 Website PR #5 supersedes that for temporary API/manifest failures and download verification errors by adding a safe external GitHub Releases link, while `not-found` (no published release yet) keeps the honest pre-launch state.
 
 ## Dependency audit disposition (2026-12-11)
 
@@ -119,3 +120,17 @@ Review the completed CI run and release workflow before any tag or release appro
   - `minimatch 7.0.0` through `11.0.7` (GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4), reached through lint/build tooling. Crafted patterns can cause excessive matching work, and `minimatch.escape()` can produce a pattern that does not match the literal input exactly.
 - The non-forced audit fix cannot remove these moderate findings without breaking dependency changes; `npm audit fix --force` proposes downgrading Drizzle Kit to `0.18.1` and Electron Builder to `25.1.0`. Those changes were not applied. The remaining findings are disclosed rather than suppressed, and the CI high/critical audit remains enabled.
 - The high-severity `tar` finding is resolved safely and the lockfile passed main-branch security, test, typecheck, lint, and supported-platform packaging jobs. The first Early Access tag, `v0.5.8-beta.1`, was published after those jobs were green.
+
+## Dependency audit update (2026-12-26)
+
+- Branch `fix/desktop-security-overrides` adds targeted, version-scoped overrides instead of global upgrades: `plist@6.0.1`, `minimatch@7.0.0 - 11.0.7 -> 11.0.22`, `semver@6.0.0 - 6.3.1 -> 6.3.2`, `semver@7.0.0 - 7.8.5 -> 7.8.6`, and `esbuild@0.18.20 -> 0.28.2`. Older `minimatch` lines used by unrelated tooling are intentionally untouched.
+- `plist@6.0.1` is ESM-only. Its namespace require compatibility with the compiled `app-builder-lib` usage was smoke-tested with a `plist.build` -> `app-builder-lib` `parsePlistFile` round trip.
+- Verification on the branch: `npm audit --audit-level=moderate` reports 0 vulnerabilities; `npm ls esbuild --all` has no invalid/conflicting entries; `electron-builder --version` and `drizzle-kit --version` work; typecheck, lint (one pre-existing warning), `veyra:secret:check`, `test:release` 8/8, focused Vitest 25/25 and the full test suite pass after generating icons locally.
+- This disposition does not alter any already-published release. Re-run the full CI Security Scan and supported-platform packaging jobs after merging.
+
+## Distribution and updater follow-up (2026-12-26)
+
+- Prepared Desktop PR #5 (`fix/desktop-updater-state`) with updater state preservation, channel-switch guards, Settings UI state handling and 19/19 focused updater tests.
+- Prepared Desktop PR #6 (`fix/desktop-ai-provider-wiring`) with policy model classification lookup, persisted execution-mode/preferred-model resolution (fail-closed local-only default), canonical `cloud:<providerId>` registration and runtime/live-guidance provider/model wiring; 47/47 focused tests pass, typecheck and lint pass.
+- Prepared Website PR #5 (`fix/download-github-fallback`) with the safe GitHub Releases fallback described above; 21/21 website release tests and `tsc --noEmit` pass.
+- These branches are not merged and no release or tag was created or modified. Interactive installer and automatic-update end-to-end testing remains outstanding on target operating systems.
