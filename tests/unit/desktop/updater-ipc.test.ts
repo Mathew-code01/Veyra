@@ -50,6 +50,7 @@ import {
   isSupportedReleaseVersion,
 } from "../../../desktop/services/update-policy";
 import { UPDATER_IPC_CHANNELS } from "../../../shared/contracts/updater.contract";
+import { parseUpdateInfo } from "electron-updater/out/providers/Provider";
 
 class MockUpdater extends EventEmitter implements UpdaterLike {
   channel?: string;
@@ -132,6 +133,28 @@ describe("updater platform support & validation helpers", () => {
     expect(() => validateUpdateFeedUrl("http://releases.veyra.example/desktop")).toThrow(/HTTPS/);
     expect(() => validateUpdateFeedUrl("https://user:pass@releases.veyra.example")).toThrow(/credentials/);
     expect(() => validateUpdateFeedUrl("not-a-url")).toThrow(/Invalid/);
+  });
+
+  it("preserves the custom minimumSupportedVersion field through electron-updater metadata parsing", () => {
+    const yaml = [
+      "version: 0.5.8",
+      "files:",
+      "  - url: Veyra-Setup-0.5.8.exe",
+      "    sha512: abc123",
+      "    size: 123",
+      "path: Veyra-Setup-0.5.8.exe",
+      "sha512: abc123",
+      "releaseDate: '2026-12-26T00:00:00.000Z'",
+      "minimumSupportedVersion: 0.5.7",
+      "",
+    ].join("\n");
+    const parsed = parseUpdateInfo(
+      yaml,
+      "latest.yml",
+      new URL("https://github.com/Mathew-code01/Veyra/releases/download/v0.5.8/latest.yml"),
+    ) as unknown as { version?: string; minimumSupportedVersion?: string };
+    expect(parsed.version).toBe("0.5.8");
+    expect(parsed.minimumSupportedVersion).toBe("0.5.7");
   });
 
   it("formats offline, integrity, 404, and macOS signing errors cleanly", () => {
@@ -443,5 +466,254 @@ describe("registerUpdaterIpc", () => {
 
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("preserves a downloaded update and its progress across a later no-update check", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+
+    updater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    updater.downloadUpdate.mockImplementationOnce(async () => {
+      updater.emit("download-progress", { percent: 100, transferred: 100, total: 100, bytesPerSecond: 0 });
+      updater.emit("update-downloaded", { version: "0.5.8" });
+      return ["C:\\temp\\Veyra-Setup-0.5.8.exe"];
+    });
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent(), { version: "0.5.8" });
+
+    updater.checkForUpdates.mockImplementationOnce(async () => {
+      const info = { version: "0.5.8", files: [] };
+      updater.emit("update-not-available", info);
+      return { isUpdateAvailable: false, updateInfo: info };
+    });
+
+    const recheck = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(recheck.success).toBe(true);
+    expect(recheck.data).toMatchObject({
+      hasUpdate: true,
+      latestVersion: "0.5.8",
+      downloaded: true,
+      currentVersion: "0.5.7",
+    });
+
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.state).toBe("downloaded");
+    expect(status.latestVersion).toBe("0.5.8");
+    expect(status.progress).toMatchObject({ percent: 100, phase: "verifying" });
+
+    const install = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(install).toEqual({ success: true });
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+  });
+
+  it("keeps a downloaded update ready to install after a transient check failure", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+
+    updater.checkForUpdates
+      .mockResolvedValueOnce({
+        isUpdateAvailable: true,
+        updateInfo: { version: "0.5.8", files: [] },
+      })
+      .mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
+    updater.downloadUpdate.mockResolvedValueOnce(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+
+    const failedCheck = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(failedCheck.success).toBe(false);
+    expect(failedCheck.error).toMatch(/internet connection/i);
+
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.state).toBe("downloaded");
+    expect(status.latestVersion).toBe("0.5.8");
+    expect(status.error).toMatch(/internet connection/i);
+
+    const install = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(install).toEqual({ success: true });
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+  });
+
+  it("resets update state on channel switch and blocks installing a previous channel's download", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    const store = makeStore();
+
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+    updater.downloadUpdate.mockResolvedValue(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: false });
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+
+    const switched = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "beta" });
+    expect(switched).toEqual({ success: true });
+    expect(store.get("channel", "stable")).toBe("beta");
+    expect(updater.channel).toBe("beta");
+    expect(updater.allowPrerelease).toBe(true);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.state).toBe("idle");
+    expect(status.channel).toBe("beta");
+    expect(status.latestVersion).toBeUndefined();
+    expect(status.progress).toBeUndefined();
+
+    const install = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(install.success).toBe(false);
+    expect(install.error).toMatch(/No downloaded update ready to install/i);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("rejects channel changes while an update download is in progress", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    let resolveDownload: ((value: string[]) => void) | undefined;
+    const downloadStarted = new Promise<void>((resolve) => {
+      updater.downloadUpdate.mockImplementationOnce(
+        () => new Promise<string[]>((innerResolve) => {
+          resolveDownload = innerResolve;
+          resolve();
+        }),
+      );
+    });
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [] },
+    });
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    const pendingDownload = handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    await downloadStarted;
+
+    const switched = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "beta" });
+    expect(switched.success).toBe(false);
+    expect(switched.error).toMatch(/current update operation/i);
+    expect(updater.channel).toBe("latest");
+
+    resolveDownload?.(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
+    expect(await pendingDownload).toEqual({ success: true });
+  });
+
+  it("applies and persists the published minimum supported version policy", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    const store = makeStore();
+
+    updater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [], minimumSupportedVersion: "0.5.8" },
+    } as never);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: store,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    const result = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({
+      hasUpdate: true,
+      minimumSupportedVersion: "0.5.8",
+      updateRequired: true,
+    });
+    expect(store.get("minimumSupportedVersion", null)).toBe("0.5.8");
+
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.minimumSupportedVersion).toBe("0.5.8");
+    expect(status.updateRequired).toBe(true);
+  });
+
+  it("rejects a metadata minimum supported version newer than the offered release", async () => {
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+
+    updater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.5.8", files: [], minimumSupportedVersion: "0.5.9" },
+    } as never);
+
+    registerUpdaterIpc({
+      ipcMain,
+      mainWindow: window,
+      updater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    const result = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/update could not be completed/i);
+    const status = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(status.state).toBe("error");
+    expect(status.minimumSupportedVersion).toBeUndefined();
   });
 });

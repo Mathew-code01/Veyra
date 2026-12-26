@@ -121,6 +121,25 @@ type UpdateInfoWithPolicy = UpdateInfo & {
   readonly minimumSupportedVersion?: unknown;
 };
 
+interface CheckBaseline {
+  readonly state: UpdaterStatus["state"];
+  readonly latestVersion?: string;
+  readonly releaseNotes?: string;
+  readonly progress?: UpdaterProgressPayload;
+}
+
+function canInstallDownloadedBaseline(
+  baseline: CheckBaseline | undefined,
+): baseline is CheckBaseline & { readonly state: "downloaded"; readonly latestVersion: string } {
+  return baseline?.state === "downloaded" && typeof baseline.latestVersion === "string" && baseline.latestVersion.length > 0;
+}
+
+function currentTotalBytes(state: UpdaterState): number {
+  // The download-progress listener mutates state.progress while downloadUpdate
+  // awaits; a helper avoids stale control-flow narrowing after the reset.
+  return state.progress?.totalBytes ?? 0;
+}
+
 export interface UpdaterLike {
   channel?: string;
   autoDownload: boolean;
@@ -258,6 +277,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     ? compareReleaseVersions(currentVersion, state.minimumSupportedVersion) < 0
     : false;
 
+  // Tracks state that existed before an in-flight check so periodic or manual
+  // checks cannot erase a downloaded, install-ready update (or its progress).
+  let activeCheckBaseline: CheckBaseline | undefined;
+
   updater.channel = state.channel === "beta" ? "beta" : "latest";
   let feedConfigurationError: string | undefined;
   try {
@@ -308,6 +331,13 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       return { success: false, error: "Update operation already in progress." };
     }
 
+    activeCheckBaseline = {
+      state: state.state,
+      latestVersion: state.latestVersion,
+      releaseNotes: state.releaseNotes,
+      progress: state.progress,
+    };
+    const baseline = activeCheckBaseline;
     state.state = "checking";
     state.error = undefined;
     emitState();
@@ -336,9 +366,13 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
           : false;
         updaterSettings.set("minimumSupportedVersion", state.minimumSupportedVersion ?? null);
         const notes = typeof result.updateInfo.releaseNotes === "string" ? result.updateInfo.releaseNotes : undefined;
-        state.state = "available";
+        const keepDownloaded =
+          canInstallDownloadedBaseline(baseline) &&
+          baseline.latestVersion === result.updateInfo.version;
+        state.state = keepDownloaded ? "downloaded" : "available";
         state.latestVersion = result.updateInfo.version;
-        state.releaseNotes = notes;
+        state.releaseNotes = notes ?? (keepDownloaded ? baseline.releaseNotes : undefined);
+        if (!keepDownloaded) state.progress = undefined;
         state.lastChecked = new Date().toISOString();
         emitState();
 
@@ -348,12 +382,38 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
             hasUpdate: true,
             latestVersion: result.updateInfo.version,
             currentVersion,
-            releaseNotes: notes,
+            releaseNotes: state.releaseNotes,
             releaseDate: result.updateInfo.releaseDate,
             downloadUrl: result.updateInfo.files?.[0]?.url,
             sizeBytes: result.updateInfo.files?.[0]?.size,
             minimumSupportedVersion: state.minimumSupportedVersion,
             updateRequired: state.updateRequired,
+            downloaded: keepDownloaded || undefined,
+          },
+        };
+      }
+
+      state.lastChecked = new Date().toISOString();
+      state.error = undefined;
+      if (canInstallDownloadedBaseline(baseline)) {
+        // A check that reports no newer version must not discard a package
+        // that was already downloaded and verified for installation.
+        state.state = "downloaded";
+        state.latestVersion = baseline.latestVersion;
+        state.releaseNotes = baseline.releaseNotes;
+        state.progress = baseline.progress;
+        emitState();
+
+        return {
+          success: true,
+          data: {
+            hasUpdate: true,
+            latestVersion: baseline.latestVersion,
+            currentVersion,
+            releaseNotes: baseline.releaseNotes,
+            minimumSupportedVersion: state.minimumSupportedVersion,
+            updateRequired: state.updateRequired,
+            downloaded: true,
           },
         };
       }
@@ -362,7 +422,6 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       state.latestVersion = undefined;
       state.releaseNotes = undefined;
       state.progress = undefined;
-      state.lastChecked = new Date().toISOString();
       emitState();
 
       return {
@@ -375,12 +434,23 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       };
     } catch (error) {
       const errorMessage = formatUpdaterError(error, platform);
-      state.state = "error";
-      state.error = errorMessage;
       state.lastChecked = new Date().toISOString();
+      state.error = errorMessage;
+      if (canInstallDownloadedBaseline(baseline)) {
+        // A transient check failure (for example offline at startup) must not
+        // turn a ready-to-install download into an unusable error state.
+        state.state = "downloaded";
+        state.latestVersion = baseline.latestVersion;
+        state.releaseNotes = baseline.releaseNotes;
+        state.progress = baseline.progress;
+      } else {
+        state.state = "error";
+      }
       emitState();
 
       return { success: false, error: errorMessage };
+    } finally {
+      activeCheckBaseline = undefined;
     }
   };
 
@@ -400,15 +470,17 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
     state.state = "downloading";
     state.error = undefined;
+    state.progress = undefined;
     emitState();
 
     try {
       await updater.downloadUpdate();
+      const totalBytes = currentTotalBytes(state);
       state.state = "downloaded";
       state.progress = {
         percent: 100,
-        bytesDownloaded: state.progress?.totalBytes ?? 0,
-        totalBytes: state.progress?.totalBytes ?? 0,
+        bytesDownloaded: totalBytes,
+        totalBytes,
         speedBytesPerSecond: 0,
         phase: "verifying",
       };
@@ -569,6 +641,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     if (request.channel !== "stable" && request.channel !== "beta") {
       return { success: false, error: "Invalid channel. Use 'stable' or 'beta'." };
     }
+    if (state.state === "checking" || state.state === "downloading" || state.state === "installing") {
+      return { success: false, error: "Wait for the current update operation to finish before changing channels." };
+    }
 
     let feedUrl: string | undefined;
     try {
@@ -589,13 +664,16 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       return { success: false, error: formatUpdaterError(error, platform) };
     }
 
+    // Switching channels invalidates any previously offered or downloaded
+    // update state. electron-updater separately validates the cached file's
+    // sha512 against the next channel's metadata before reusing it.
     state.channel = request.channel;
+    state.state = "idle";
     state.latestVersion = undefined;
     state.releaseNotes = undefined;
     state.error = undefined;
-    if (state.state === "available" || state.state === "error") {
-      state.state = "idle";
-    }
+    state.progress = undefined;
+    updater.autoInstallOnAppQuit = false;
     updaterSettings.set("channel", request.channel);
     updater.channel = request.channel === "beta" ? "beta" : "latest";
     updater.allowPrerelease = request.channel === "beta";
@@ -634,16 +712,27 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("update-available", (info: UpdateInfo) => {
     if (info?.version && info.version !== currentVersion && state.state === "checking") {
+      const keepDownloaded =
+        canInstallDownloadedBaseline(activeCheckBaseline) &&
+        activeCheckBaseline.latestVersion === info.version;
       state.latestVersion = info.version;
-      state.state = "available";
+      state.state = keepDownloaded ? "downloaded" : "available";
+      if (!keepDownloaded) state.progress = undefined;
       emitState();
     }
   });
 
   updater.on("update-not-available", () => {
     if (state.state === "checking") {
-      state.latestVersion = undefined;
-      state.state = "idle";
+      if (canInstallDownloadedBaseline(activeCheckBaseline)) {
+        state.state = "downloaded";
+        state.latestVersion = activeCheckBaseline.latestVersion;
+        state.releaseNotes = activeCheckBaseline.releaseNotes;
+        state.progress = activeCheckBaseline.progress;
+      } else {
+        state.latestVersion = undefined;
+        state.state = "idle";
+      }
       emitState();
     }
   });
@@ -670,8 +759,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("error", (error: Error) => {
     if (state.state !== "downloading" && state.state !== "installing" && state.state !== "checking") {
-      state.state = "error";
       state.error = formatUpdaterError(error, platform);
+      if (state.state !== "downloaded") {
+        state.state = "error";
+      }
       emitState();
     }
   });

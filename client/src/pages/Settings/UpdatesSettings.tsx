@@ -148,12 +148,16 @@ export function UpdatesSettings() {
             } else {
               setChecking(false);
             }
+            if (nextStatus.state !== "error") {
+              setError("");
+            }
             if (nextStatus.state === "available") {
               setDownloading(false);
               setStatus("available");
             } else if (nextStatus.state === "downloaded") {
               setDownloading(false);
               setStatus("downloaded");
+              setDownloadProgress(100);
             } else if (nextStatus.state === "downloading") {
               setDownloading(true);
               setStatus("downloading");
@@ -166,6 +170,9 @@ export function UpdatesSettings() {
               setError(nextStatus.error ?? "Unknown error");
             } else if (nextStatus.state === "idle") {
               setDownloading(false);
+              setDownloadProgress(0);
+              setReleaseNotes("");
+              setInstallQueued(false);
               if (!nextStatus.latestVersion || nextStatus.latestVersion === nextStatus.currentVersion) {
                 setStatus("up-to-date");
               }
@@ -208,7 +215,8 @@ export function UpdatesSettings() {
             setReleaseNotes(result.data.releaseNotes ?? "");
             setMinimumSupportedVersion(result.data.minimumSupportedVersion ?? "");
             setUpdateRequired(result.data.updateRequired === true);
-            setStatus("available");
+            setDownloading(false);
+            setStatus(result.data.downloaded ? "downloaded" : "available");
           } else {
             setStatus("up-to-date");
             setLatestVersion("");
@@ -298,6 +306,13 @@ export function UpdatesSettings() {
         if (!result.success) {
           setChannel(channel);
           setError(result.error ?? "Failed to change update channel");
+        } else {
+          setLatestVersion("");
+          setReleaseNotes("");
+          setDownloadProgress(0);
+          setInstallQueued(false);
+          setError("");
+          setStatus("up-to-date");
         }
       }
     } catch (err) {

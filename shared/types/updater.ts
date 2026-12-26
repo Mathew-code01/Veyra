@@ -27,6 +27,8 @@ export interface UpdaterCheckResult {
     readonly minimumSupportedVersion?: string;
     /** True only when the running build is below the published minimum. */
     readonly updateRequired?: boolean;
+    /** True when the reported version is already downloaded and ready to install. */
+    readonly downloaded?: boolean;
   };
   readonly error?: string;
 }
