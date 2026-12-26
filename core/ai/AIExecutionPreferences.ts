@@ -114,7 +114,7 @@ export function resolveAIExecutionPreference(input: {
       return {
         ok: false,
         executionMode,
-        reason: "AI execution mode is cloud-only; local execution is disabled.",
+        reason: "Local execution denied: AI execution mode is cloud-only; local execution is disabled.",
       };
     }
     return {
@@ -129,7 +129,7 @@ export function resolveAIExecutionPreference(input: {
       return {
         ok: false,
         executionMode,
-        reason: "AI execution mode is local-only; cloud providers are disabled.",
+        reason: "Cloud execution denied: AI execution mode is local-only; cloud providers are disabled.",
       };
     }
     const selection = resolveCloudSelection(repository, profileId, requested);
