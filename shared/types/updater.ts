@@ -6,6 +6,18 @@
 // These types are used across the main process, preload, and renderer.
 // ============================================================================
 
+export type UpdaterFailureKind =
+  | "network"
+  | "no-compatible-release"
+  | "integrity"
+  | "signing"
+  | "configuration"
+  | "check"
+  | "download"
+  | "install";
+
+export type UpdaterFailureStage = "check" | "download" | "install";
+
 /**
  * Update check response from the main process.
  */
@@ -31,6 +43,12 @@ export interface UpdaterCheckResult {
     readonly downloaded?: boolean;
   };
   readonly error?: string;
+  /** User-facing failure category for the most recent update operation. */
+  readonly failureKind?: UpdaterFailureKind;
+  /** Which operation failed so the UI can offer the right recovery action. */
+  readonly failureStage?: UpdaterFailureStage;
+  /** Redacted support reference correlating the UI with local updater logs. */
+  readonly diagnosticId?: string;
 }
 
 /**
@@ -66,6 +84,14 @@ export interface UpdaterStatus {
   readonly lastChecked?: string;
   readonly error?: string;
   readonly progress?: UpdaterProgressEvent;
+  /** Failure category for the current error state, when available. */
+  readonly failureKind?: UpdaterFailureKind;
+  /** Operation that produced the current error, when available. */
+  readonly failureStage?: UpdaterFailureStage;
+  /** Support reference for the current error; contains no personal data. */
+  readonly diagnosticId?: string;
+  /** True when a verified update package is downloaded and ready to install. */
+  readonly installReady?: boolean;
   /** Published minimum supported version, when the release declares one. */
   readonly minimumSupportedVersion?: string;
   /** True when this installation must update before starting new sessions. */
@@ -80,6 +106,14 @@ export type UpdateChannel = "stable" | "beta";
 /**
  * Updater configuration stored in user preferences.
  */
+export type UpdaterActionResult = {
+  readonly success: boolean;
+  readonly error?: string;
+  readonly failureKind?: UpdaterFailureKind;
+  readonly failureStage?: UpdaterFailureStage;
+  readonly diagnosticId?: string;
+};
+
 export interface UpdaterConfig {
   readonly channel: UpdateChannel;
   readonly autoCheck: boolean;

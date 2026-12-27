@@ -113,7 +113,11 @@ export const IPC_CHANNELS = Object.freeze({
 
   AUDIO_RUNTIME_SESSION_START: "audio:runtime:session:start",
   AUDIO_RUNTIME_SESSION_STOP: "audio:runtime:session:stop",
+  AUDIO_RUNTIME_SESSION_PAUSE: "audio:runtime:session:pause",
+  AUDIO_RUNTIME_SESSION_RESUME: "audio:runtime:session:resume",
   AUDIO_RUNTIME_SESSION_STATE: "audio:runtime:session:state",
+  AUDIO_RUNTIME_CHUNK_INGEST: "audio:runtime:chunk:ingest",
+  AUDIO_RUNTIME_EVENT: "audio:runtime:event",
   AUDIO_TRANSCRIPT_SUBMIT: "audio:transcript:submit",
 
   // --------------------------------------------------------------------------
@@ -125,8 +129,11 @@ export const IPC_CHANNELS = Object.freeze({
   CAPTURE_PERMISSION_REQUEST: "capture:permission:request",
   CAPTURE_START: "capture:start",
   CAPTURE_STOP: "capture:stop",
+  CAPTURE_PAUSE: "capture:pause",
+  CAPTURE_RESUME: "capture:resume",
   CAPTURE_FRAME: "capture:frame",
   CAPTURE_STATUS: "capture:status",
+  CAPTURE_EVENT: "capture:event",
 
   // --------------------------------------------------------------------------
   // DOCUMENT
@@ -201,6 +208,7 @@ export const IPC_CHANNELS = Object.freeze({
   PRACTICE_RESUME_SESSION: "practice:resume-session",
   PRACTICE_COMPLETE_SESSION: "practice:complete-session",
   PRACTICE_GET_REPORT: "practice:get-report",
+  PRACTICE_DELETE_SESSION: "practice:delete-session",
 
   // --------------------------------------------------------------------------
   // UNIFIED INTERVIEW RUNTIME (practice + live, canonical orchestration)
@@ -215,6 +223,8 @@ export const IPC_CHANNELS = Object.freeze({
   RUNTIME_PROCESS_QUESTION: "runtime:process-question",
   RUNTIME_SUBMIT_ANSWER: "runtime:submit-answer",
   RUNTIME_GET_STATE: "runtime:get-state",
+  RUNTIME_DELETE_SESSION: "runtime:delete-session",
+  RUNTIME_UPDATE_NOTES: "runtime:update-notes",
 
   // --------------------------------------------------------------------------
   // SETTINGS
@@ -231,6 +241,7 @@ export const IPC_CHANNELS = Object.freeze({
   OVERLAY_HIDE: "overlay:hide",
   OVERLAY_TOGGLE: "overlay:toggle",
   OVERLAY_UPDATE: "overlay:update",
+  OVERLAY_PASTE_SELECTION: "overlay:paste-selection",
 
   // --------------------------------------------------------------------------
   // UPDATER

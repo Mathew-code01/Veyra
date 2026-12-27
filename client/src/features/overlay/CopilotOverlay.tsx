@@ -9,6 +9,7 @@ import {
 import {
   AudioLines,
   ChevronDown,
+  ClipboardPaste,
   EyeOff,
   Maximize2,
   Mic,
@@ -73,6 +74,8 @@ export function CopilotOverlay() {
   const [opacity, setOpacity] = useState(0.9);
   const [overlayWidth, setOverlayWidth] = useState(420);
   const [error, setError] = useState<string>();
+  const [micActive, setMicActive] = useState(false);
+  const [screenActive, setScreenActive] = useState(false);
   const requestId = useRef(0);
 
   const loadSession = useCallback(async (activeSessionId: string) => {
@@ -184,6 +187,47 @@ export function CopilotOverlay() {
     };
   }, [loadSession]);
 
+  // Live updates from capture started in the main workspace. Raw audio/frames
+  // never reach this window: only transcript text and grounded guidance.
+  useEffect(() => {
+    if (!sessionId) return;
+    let active = true;
+    const unsubAudio = window.veyra?.audioRuntime?.onEvent((event) => {
+      if (!active || event.sessionId !== sessionId) return;
+      if (event.type === "transcript") {
+        if (event.result) {
+          setGuidance(event.result as RuntimeGuidance);
+        } else {
+          void loadSession(sessionId).catch(() => undefined);
+        }
+      } else if (event.type === "state") {
+        const capturing = Boolean(event.state?.isCapturing && event.state?.isRunning);
+        setMicActive(capturing && !event.state?.isPaused);
+      } else if (event.type === "error") {
+        setError(event.message);
+        setMicActive(false);
+      }
+    });
+    const unsubCapture = window.veyra?.capture?.onEvent((event) => {
+      if (!active || event.runtimeSessionId !== sessionId) return;
+      if (event.type === "state") {
+        setScreenActive(event.state === "capturing" || event.state === "paused");
+      } else if (event.type === "ocr") {
+        if (event.result) {
+          setGuidance(event.result as RuntimeGuidance);
+        }
+      } else if (event.type === "error") {
+        setError(event.message ?? "Screen context reported an error.");
+        if (event.state === "error") setScreenActive(false);
+      }
+    });
+    return () => {
+      active = false;
+      unsubAudio?.();
+      unsubCapture?.();
+    };
+  }, [sessionId, loadSession]);
+
   const processQuestion = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = question.trim();
@@ -220,6 +264,26 @@ export function CopilotOverlay() {
       if (requestId.current === currentRequestId) {
         setBusy(false);
       }
+    }
+  };
+
+  const importCopiedSelection = async () => {
+    setError(undefined);
+    try {
+      const result = await window.veyra?.overlay?.pasteSelection?.();
+      if (!result) {
+        throw new Error("Importing copied text is unavailable in this build.");
+      }
+      if (!result.success || !result.data?.text) {
+        throw new Error(result.error ?? "No copied text found.");
+      }
+      setQuestion(result.data.text);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not read copied text. Copy the highlighted text and try again.",
+      );
     }
   };
 
@@ -342,6 +406,20 @@ export function CopilotOverlay() {
             <Mic className="h-3 w-3" />
             In-app
           </span>
+          {(micActive || screenActive) && (
+            <span
+              role="status"
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-[#B9E4D0] bg-[#E6F5EE] px-2 text-[10px] font-semibold text-[#1F8A5B]"
+              title="Live updates from capture started in the main workspace"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#1F8A5B]" />
+              {screenActive && micActive
+                ? "Mic + screen"
+                : screenActive
+                  ? "Screen live"
+                  : "Mic live"}
+            </span>
+          )}
           <span
             className="hidden h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium capitalize text-[#6B7694] min-[380px]:inline-flex"
             aria-label={`Session ${sessionStatus}`}
@@ -402,9 +480,20 @@ export function CopilotOverlay() {
               Type a question when you need help
             </p>
             <p className="mt-0.5 text-[10px] leading-4 text-[#3B4766]">
-              This window does not capture audio or screen. Type a question below, or control capture from
-              the main workspace.
+              {micActive || screenActive
+                ? "Live transcript and screen context from the main workspace update this panel automatically, with grounded guidance."
+                : "Type a question below, or start microphone or screen context in the main workspace to receive live grounded updates here."}
             </p>
+            <button
+              type="button"
+              onClick={() => void importCopiedSelection()}
+              disabled={busy || sessionStatus !== "active"}
+              className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-full border border-[#D6CBFF] bg-white/85 px-2.5 text-[10px] font-medium text-[#5638C4] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0] disabled:opacity-50"
+              title="After highlighting text in another app and copying it, import it here as the question."
+            >
+              <ClipboardPaste className="h-3 w-3" />
+              Use highlighted text
+            </button>
           </div>
         </div>
 

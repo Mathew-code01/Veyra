@@ -25,6 +25,23 @@ import { friendlyErrorMessage } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+import {
+  MicrophoneCapture,
+  type MicrophoneState,
+} from "@/services/capture/microphoneCapture";
+import type {
+  CaptureSourceInfo,
+  ScreenCaptureEvent,
+} from "../../../../desktop/ipc/capture.ipc";
+
+type ScreenCaptureUiState =
+  | "idle"
+  | "requesting"
+  | "selecting"
+  | "starting"
+  | "capturing"
+  | "paused"
+  | "error";
 
 interface GuidanceEvidence {
   readonly id: string;
@@ -34,6 +51,7 @@ interface GuidanceEvidence {
 }
 
 interface GuidancePayload {
+  readonly questionId?: string;
   readonly questionText?: string;
   readonly domain?: { readonly primaryDomain?: string };
   readonly understanding?: { readonly coreIntent?: string };
@@ -58,6 +76,7 @@ interface RuntimeState {
   readonly status?: string;
   readonly mode?: string;
   readonly lastGuidance?: GuidancePayload;
+  readonly notes?: string;
 }
 
 interface TranscriptEntry {
@@ -124,19 +143,75 @@ export function LiveInterview() {
   const [input, setInput] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [notesStatus, setNotesStatus] = useState<string>();
+  const [savingNotes, setSavingNotes] = useState(false);
 
-  const [audioActive, setAudioActive] = useState(false);
-  const [audioSessionId, setAudioSessionId] = useState<string>();
-  const [audioStatus, setAudioStatus] = useState(
-    "Off. Microphone capture starts only when you press Start microphone.",
-  );
-  const captureStatus =
-    "Screen context is not connected in this build. When it is available, selecting a source will be a separate, explicit step.";
+  const [micState, setMicState] = useState<MicrophoneState>("idle");
+  const [audioError, setAudioError] = useState<string>();
+  const [allowCloudTranscription, setAllowCloudTranscription] = useState(false);
+  const [transcriptionProvider, setTranscriptionProvider] = useState<string>();
+  const captureRef = useRef<MicrophoneCapture | null>(null);
+  const audioActive = micState === "listening" || micState === "paused";
+
+  const [screenState, setScreenState] = useState<ScreenCaptureUiState>("idle");
+  const [screenError, setScreenError] = useState<string>();
+  const [screenSources, setScreenSources] = useState<readonly CaptureSourceInfo[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [lastScreenOcr, setLastScreenOcr] = useState<string>();
+  const captureSessionRef = useRef<string | null>(null);
+  const screenActive = screenState === "capturing" || screenState === "paused";
+  const screenStatus = useMemo(() => {
+    switch (screenState) {
+      case "requesting":
+        return "Requesting screen capture permission from your operating system...";
+      case "selecting":
+        return screenSources.length > 0
+          ? "Choose the screen or window to share, then press Share selected source."
+          : "No screens or windows are available to share.";
+      case "starting":
+        return "Starting local screen sampling and text recognition...";
+      case "capturing":
+        return lastScreenOcr
+          ? `Active. Last recognized text: "${lastScreenOcr.slice(0, 140)}${lastScreenOcr.length > 140 ? "..." : ""}" Frames stay on this device and are not saved.`
+          : "Active. Looking for readable text on the selected source. Frames stay on this device and are not saved.";
+      case "paused":
+        return "Screen context is paused. Resume to continue reading the shared source.";
+      case "error":
+        return screenError ?? "Screen context is unavailable.";
+      default:
+        return "Off. Screen context starts only after you choose a screen or window and confirm sharing.";
+    }
+  }, [screenState, screenSources.length, screenError, lastScreenOcr]);
 
   const requestCounter = useRef(0);
 
   const runtime = window.veyra?.runtime;
-  const audio = window.veyra?.audio;
+  const audioRuntime = window.veyra?.audioRuntime;
+  const screenCapture = window.veyra?.capture;
+
+  const audioStatus = useMemo(() => {
+    switch (micState) {
+      case "requesting-permission":
+        return "Waiting for microphone permission...";
+      case "starting":
+        return "Starting microphone and preparing transcription...";
+      case "listening":
+        return transcriptionProvider
+          ? `Listening. Transcribing with ${transcriptionProvider}. Audio chunks are processed immediately and are not saved.`
+          : "Listening. Audio chunks are sent to the configured transcription provider and are not saved.";
+      case "paused":
+        return "Microphone capture is paused. Resume to continue transcribing.";
+      case "stopping":
+        return "Stopping microphone capture...";
+      case "stopped":
+        return "Microphone capture stopped by you.";
+      case "error":
+        return audioError ?? "Microphone capture is unavailable.";
+      default:
+        return "Off. Microphone capture starts only when you press Start microphone.";
+    }
+  }, [micState, transcriptionProvider, audioError]);
 
   const sessionStatus = useMemo<SessionStatus>(() => {
     if (!runtime) return "error";
@@ -161,6 +236,7 @@ export function LiveInterview() {
         if (!active || !result.success || !result.data) return;
         const state = result.data as RuntimeState;
         setRuntimeState(state);
+        setNotes(state.notes ?? "");
         if (state.lastGuidance) {
           const entry: TranscriptEntry = {
             id: `state-${initialSessionId}`,
@@ -181,6 +257,124 @@ export function LiveInterview() {
     };
   }, [initialSessionId, runtime]);
 
+  useEffect(() => {
+    if (!runtime || !audioRuntime || !sessionId) return;
+    let active = true;
+    const unsubscribe = audioRuntime.onEvent((event) => {
+      if (!active || event.sessionId !== sessionId) return;
+      if (event.type === "transcript") {
+        const text = event.segment.text?.trim();
+        if (!text) return;
+        const entry: TranscriptEntry = {
+          id: event.segment.id || `voice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          text,
+          source: "voice_transcript",
+          at: event.segment.endedAt || Date.now(),
+          guidance: (event.result ?? undefined) as GuidancePayload,
+        };
+        setEntries((current) =>
+          current.some((item) => item.id === entry.id) ? current : [entry, ...current],
+        );
+        setSelectedId(entry.id);
+        void refresh(sessionId);
+      } else if (event.type === "state") {
+        if (event.state?.provider) {
+          setTranscriptionProvider(event.state.provider);
+        }
+        if (event.state?.isPaused) {
+          setMicState((current) =>
+            current === "listening" ? "paused" : current,
+          );
+        }
+      } else if (event.type === "error") {
+        setAudioError(event.message);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [sessionId, runtime, audioRuntime]);
+
+  useEffect(() => {
+    if (!screenCapture || !sessionId) return;
+    let active = true;
+    const unsubscribe = screenCapture.onEvent((event: ScreenCaptureEvent) => {
+      if (!active) return;
+      const currentCaptureId = captureSessionRef.current;
+      const matchesCurrent =
+        currentCaptureId !== null && event.sessionId === currentCaptureId;
+      const pendingCurrent =
+        currentCaptureId === null && event.runtimeSessionId === sessionId;
+      if (!matchesCurrent && !pendingCurrent) return;
+      if (event.runtimeSessionId && event.runtimeSessionId !== sessionId) return;
+
+      if (event.type === "state" && event.state) {
+        if (event.state === "capturing") {
+          setScreenState("capturing");
+        } else if (event.state === "paused") {
+          setScreenState("paused");
+        } else if (event.state === "error") {
+          setScreenState("error");
+          setScreenError(
+            event.message ?? "Screen context stopped because of an error.",
+          );
+        } else if (event.state === "stopped") {
+          if (captureSessionRef.current === event.sessionId) {
+            captureSessionRef.current = null;
+            setScreenState("idle");
+          }
+        }
+      } else if (event.type === "error") {
+        setScreenError(event.message ?? "Screen context reported an error.");
+        if (event.state === "error") setScreenState("error");
+      } else if (event.type === "ocr" && event.ocr) {
+        setLastScreenOcr(event.ocr.text);
+        if (event.ocr.submitted) {
+          const result = event.result as GuidancePayload | undefined;
+          if (result?.questionText) {
+            const entryId = `screen-${result.questionId ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`}`;
+            const entry: TranscriptEntry = {
+              id: entryId,
+              text: result.questionText,
+              source: "screen_context",
+              at: Date.now(),
+              guidance: result,
+            };
+            setEntries((current) =>
+              current.some((item) => item.id === entryId)
+                ? current
+                : [entry, ...current],
+            );
+            setSelectedId(entryId);
+          }
+        }
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [sessionId, screenCapture]);
+
+  useEffect(
+    () => () => {
+      const capture = captureRef.current;
+      captureRef.current = null;
+      if (capture) {
+        void capture.dispose().catch(() => undefined);
+      }
+      const captureSessionId = captureSessionRef.current;
+      captureSessionRef.current = null;
+      if (captureSessionId && window.veyra?.capture) {
+        void window.veyra.capture
+          .stop({ sessionId: captureSessionId })
+          .catch(() => undefined);
+      }
+    },
+    [],
+  );
+
   const refresh = async (id: string) => {
     if (!runtime?.getState || !id) return;
     const result = await runtime.getState({ sessionId: id });
@@ -192,6 +386,10 @@ export function LiveInterview() {
     setError(undefined);
     try {
       if (!runtime) throw new Error("The interview runtime is available in VEYRA Desktop only.");
+      await stopScreenCapture();
+      if (captureRef.current) {
+        await stopMicrophone();
+      }
       const created = await runtime.createSession({
         mode: "live",
         targetRole: "Interview Candidate",
@@ -210,9 +408,16 @@ export function LiveInterview() {
       setEntries([]);
       setSelectedId(undefined);
       setRuntimeState({ status: started.data?.status ?? "active", mode: "live" });
-      setAudioActive(false);
-      setAudioSessionId(undefined);
-      setAudioStatus("Off. Microphone capture starts only when you press Start microphone.");
+      setMicState("idle");
+      setAudioError(undefined);
+      setTranscriptionProvider(undefined);
+      setScreenState("idle");
+      setScreenError(undefined);
+      setScreenSources([]);
+      setSelectedSourceId("");
+      setLastScreenOcr(undefined);
+      setNotes("");
+      setNotesStatus(undefined);
     } catch (cause) {
       setError(friendlyErrorMessage(cause, "VEYRA could not start the live session. Try again from Interview setup."));
       setSessionStatusError();
@@ -276,12 +481,56 @@ export function LiveInterview() {
       if (!result?.success) {
         throw new Error(result?.error?.message ?? "The session state could not be updated.");
       }
-      if (action === "stop" && audioActive) {
-        await stopMicrophone();
+      const capture = captureRef.current;
+      if (capture) {
+        if (action === "pause" && micState === "listening") {
+          await capture.pause();
+        } else if (action === "resume" && micState === "paused") {
+          await capture.resume();
+        } else if (action === "stop") {
+          await capture.stop();
+        }
+      }
+      const activeScreenCapture = captureSessionRef.current;
+      if (screenCapture && activeScreenCapture) {
+        if (action === "pause" && screenState === "capturing") {
+          await screenCapture.pause({ sessionId: activeScreenCapture });
+        } else if (action === "resume" && screenState === "paused") {
+          await screenCapture.resume({ sessionId: activeScreenCapture });
+        } else if (action === "stop") {
+          await stopScreenCapture();
+        }
       }
       await refresh(sessionId);
     } catch (cause) {
       setError(friendlyErrorMessage(cause, "VEYRA could not update the session state. Try again."));
+    }
+  };
+
+  const saveNotes = async () => {
+    if (!runtime || !sessionId || savingNotes) return;
+    if (!runtime.updateNotes) {
+      setNotesStatus("Saving notes is unavailable in this build.");
+      return;
+    }
+    setSavingNotes(true);
+    setNotesStatus(undefined);
+    try {
+      const result = await runtime.updateNotes({ sessionId, notes });
+      if (!result?.success) {
+        throw new Error(result?.error?.message ?? "Notes could not be saved.");
+      }
+      setRuntimeState((current) => ({
+        ...(current ?? {}),
+        notes: (result.data as RuntimeState | undefined)?.notes ?? notes.trim(),
+      }));
+      setNotesStatus("Notes saved on this device and included in session guidance.");
+    } catch (cause) {
+      setNotesStatus(
+        friendlyErrorMessage(cause, "VEYRA could not save these notes. Your text remains in the box."),
+      );
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -301,55 +550,219 @@ export function LiveInterview() {
   };
 
   const startMicrophone = async () => {
-    if (!audio?.startSession) {
-      setAudioStatus("Audio capture is available in VEYRA Desktop only.");
+    if (!window.veyra?.audio || !audioRuntime) {
+      setAudioError("Microphone capture is available in VEYRA Desktop only.");
+      setMicState("error");
       return;
     }
     if (!sessionId) {
-      setAudioStatus("Create a live session before starting the microphone.");
+      setAudioError("Create a live session before starting the microphone.");
+      setMicState("error");
+      return;
+    }
+    setAudioError(undefined);
+    setTranscriptionProvider(undefined);
+    try {
+      const capture = new MicrophoneCapture({
+        sessionId,
+        consentGiven: allowCloudTranscription,
+        onStateChange: (state) => setMicState(state),
+        onError: (captureError) => {
+          setAudioError(captureError.message);
+          if (captureError.code === "device-disconnected") {
+            captureRef.current = null;
+          }
+        },
+      });
+      captureRef.current = capture;
+      await capture.start();
+    } catch (cause) {
+      captureRef.current = null;
+      const message = friendlyErrorMessage(
+        cause,
+        "Microphone capture could not start. Check microphone permissions and try again.",
+      );
+      setAudioError(message);
+      setMicState("error");
+    }
+  };
+
+  const stopMicrophone = async () => {
+    const capture = captureRef.current;
+    captureRef.current = null;
+    if (!capture) {
+      setMicState("stopped");
       return;
     }
     try {
-      const result = await audio.startSession({});
-      if (result?.success) {
-        setAudioSessionId(result.data?.session?.sessionId);
-        setAudioActive(true);
-        setAudioStatus(
-          "Microphone capture is active. Audio is handled in the main process and is not exposed to this page.",
-        );
-      } else {
-        setAudioActive(false);
-        setAudioStatus(
-          friendlyErrorMessage(
-            result?.error,
-            "Microphone capture could not be started. Check microphone permissions and try again.",
-          ),
+      await capture.stop();
+    } catch {
+      // Capture.stop cleans up locally and reports the resulting state.
+    } finally {
+      setMicState("stopped");
+    }
+  };
+
+  const pauseMicrophone = async () => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    await capture.pause();
+  };
+
+  const resumeMicrophone = async () => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    await capture.resume();
+  };
+
+  const requestScreenAccess = async () => {
+    if (!screenCapture) {
+      setScreenState("error");
+      setScreenError("Screen context is available in VEYRA Desktop only.");
+      return;
+    }
+    if (!sessionId) {
+      setScreenState("error");
+      setScreenError("Create a live session before starting screen context.");
+      return;
+    }
+    if (sessionStatus !== "active") {
+      setScreenState("error");
+      setScreenError("Resume or start the interview session before turning on screen context.");
+      return;
+    }
+    setScreenError(undefined);
+    setScreenState("requesting");
+    try {
+      const permission = await screenCapture.requestPermission();
+      if (!permission.success) {
+        throw new Error(
+          permission.error?.message ?? "Screen capture permission could not be requested.",
         );
       }
+      if (permission.data?.permission.screen === "denied") {
+        throw new Error(
+          "Screen capture permission is denied by the operating system. Allow screen recording for VEYRA in system settings, then try again.",
+        );
+      }
+      const listed = await screenCapture.listSources();
+      if (!listed.success) {
+        throw new Error(
+          listed.error?.message ?? "Screens and windows could not be listed.",
+        );
+      }
+      const sources = listed.data?.sources ?? [];
+      if (sources.length === 0) {
+        throw new Error("No screens or windows are available to share.");
+      }
+      setScreenSources(sources);
+      setSelectedSourceId(
+        sources.find((source) => source.type === "screen")?.id ?? sources[0]!.id,
+      );
+      setScreenState("selecting");
     } catch (cause) {
-      setAudioActive(false);
-      setAudioStatus(
+      setScreenState("error");
+      setScreenError(
         friendlyErrorMessage(
           cause,
-          "Microphone capture could not start. Check Windows microphone permissions, then try again.",
+          "Screen capture could not be set up. Check your operating system permissions and try again.",
         ),
       );
     }
   };
 
-  const stopMicrophone = async () => {
-    if (!audio?.stopSession || !audioSessionId) return;
+  const startScreenCapture = async () => {
+    if (
+      !screenCapture ||
+      !sessionId ||
+      !selectedSourceId ||
+      screenState === "starting" ||
+      screenState === "capturing"
+    ) {
+      return;
+    }
+    setScreenError(undefined);
+    setScreenState("starting");
     try {
-      await audio.stopSession({ sessionId: audioSessionId });
-      setAudioStatus("Microphone capture stopped by you.");
-    } catch {
-      setAudioStatus("Stop was requested; the final capture state could not be confirmed.");
-    } finally {
-      setAudioActive(false);
-      setAudioSessionId(undefined);
+      const started = await screenCapture.start({
+        sourceId: selectedSourceId,
+        runtimeSessionId: sessionId,
+      });
+      if (!started.success || !started.data?.session) {
+        throw new Error(
+          started.error?.message ?? "Screen context could not be started.",
+        );
+      }
+      captureSessionRef.current = started.data.session.sessionId;
+      setLastScreenOcr(undefined);
+      setScreenState("capturing");
+    } catch (cause) {
+      captureSessionRef.current = null;
+      setScreenState("error");
+      setScreenError(
+        friendlyErrorMessage(
+          cause,
+          "Screen context could not be started. Check screen permissions and try again.",
+        ),
+      );
     }
   };
 
+  const pauseScreenCapture = async () => {
+    const id = captureSessionRef.current;
+    if (!screenCapture || !id) return;
+    setScreenError(undefined);
+    try {
+      const result = await screenCapture.pause({ sessionId: id });
+      if (!result.success) {
+        throw new Error(result.error?.message ?? "Screen context could not be paused.");
+      }
+      setScreenState("paused");
+    } catch (cause) {
+      setScreenError(
+        friendlyErrorMessage(cause, "Screen context could not be paused."),
+      );
+    }
+  };
+
+  const resumeScreenCapture = async () => {
+    const id = captureSessionRef.current;
+    if (!screenCapture || !id) return;
+    setScreenError(undefined);
+    try {
+      const result = await screenCapture.resume({ sessionId: id });
+      if (!result.success) {
+        throw new Error(result.error?.message ?? "Screen context could not be resumed.");
+      }
+      setScreenState("capturing");
+    } catch (cause) {
+      setScreenError(
+        friendlyErrorMessage(cause, "Screen context could not be resumed."),
+      );
+    }
+  };
+
+  const stopScreenCapture = async () => {
+    const id = captureSessionRef.current;
+    captureSessionRef.current = null;
+    if (screenCapture && id) {
+      try {
+        await screenCapture.stop({ sessionId: id });
+      } catch {
+        // Stopping locally still releases the microphone/screen indicator.
+      }
+    }
+    setScreenState("idle");
+    setScreenError(undefined);
+    setLastScreenOcr(undefined);
+  };
+
+  const cancelScreenSelection = () => {
+    setScreenSources([]);
+    setSelectedSourceId("");
+    setScreenError(undefined);
+    setScreenState("idle");
+  };
 
   const presentation = statusPresentation(sessionStatus);
 
@@ -445,16 +858,55 @@ export function LiveInterview() {
                 </p>
               </div>
 
+              {screenActive && (
+                <span
+                  role="status"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    screenState === "paused"
+                      ? "border-[#f0dfb4] bg-warning-surface text-warning"
+                      : "border-[#cfe9dc] bg-success-surface text-success"
+                  }`}
+                >
+                  <Monitor size={12} />
+                  {screenState === "paused" ? "Screen paused" : "Screen capture active"}
+                </span>
+              )}
+
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant={audioActive ? "secondary" : "outline"}
-                  onClick={() => void (audioActive ? stopMicrophone() : startMicrophone())}
-                  disabled={sessionStatus === "completed"}
+                  onClick={() =>
+                    void (audioActive ||
+                    micState === "requesting-permission" ||
+                    micState === "starting"
+                      ? stopMicrophone()
+                      : startMicrophone())
+                  }
+                  disabled={
+                    sessionStatus === "completed" ||
+                    micState === "requesting-permission" ||
+                    micState === "starting" ||
+                    micState === "stopping"
+                  }
                 >
                   {audioActive ? <MicOff size={14} /> : <Mic size={14} />}
-                  {audioActive ? "Stop microphone" : "Start microphone"}
+                  {audioActive || micState === "starting" ? "Stop microphone" : "Start microphone"}
                 </Button>
+                {audioActive && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void (micState === "paused"
+                        ? resumeMicrophone()
+                        : pauseMicrophone())
+                    }
+                  >
+                    {micState === "paused" ? <Play size={14} /> : <Pause size={14} />}
+                    {micState === "paused" ? "Resume mic" : "Pause mic"}
+                  </Button>
+                )}
                 <div aria-hidden="true" className="mx-1 hidden h-7 w-px bg-line sm:block" />
                 {sessionStatus === "paused" ? (
                   <Button size="sm" variant="outline" onClick={() => void changeStatus("resume")}>
@@ -596,21 +1048,197 @@ export function LiveInterview() {
               </Card>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <CaptureTile
-                  active={audioActive}
-                  icon={Mic}
-                  title="Microphone"
-                  badge={audioActive ? "Active" : "Off"}
-                  detail={audioStatus}
-                />
-                <CaptureTile
-                  active={false}
-                  icon={Monitor}
-                  title="Screen context"
-                  badge="Not connected"
-                  detail={captureStatus}
-                />
+                <div className="space-y-2">
+                  <CaptureTile
+                    active={audioActive}
+                    icon={Mic}
+                    title="Microphone"
+                    badge={
+                      micState === "paused"
+                        ? "Paused"
+                        : audioActive
+                          ? "Listening"
+                          : micState === "error"
+                            ? "Unavailable"
+                            : "Off"
+                    }
+                    detail={audioStatus}
+                  />
+                  <label className="flex items-start gap-2 rounded-xl border border-line bg-surface-soft px-3 py-2 text-[11px] leading-4 text-ink-soft">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={allowCloudTranscription}
+                      onChange={(event) => setAllowCloudTranscription(event.target.checked)}
+                      disabled={audioActive || micState === "starting" || micState === "requesting-permission"}
+                    />
+                    <span>
+                      Allow cloud transcription if a cloud speech-to-text provider is configured.
+                      Local Whisper is used first when installed. Without this consent, audio never leaves this device.
+                    </span>
+                  </label>
+                </div>
+                <div className="space-y-2">
+                  <CaptureTile
+                    active={screenActive}
+                    icon={Monitor}
+                    title="Screen context"
+                    badge={
+                      screenState === "paused"
+                        ? "Paused"
+                        : screenState === "capturing"
+                          ? "Capturing"
+                          : screenState === "error"
+                            ? "Unavailable"
+                            : screenState === "selecting"
+                              ? "Choose source"
+                              : screenState === "requesting" || screenState === "starting"
+                                ? "Starting"
+                                : "Off"
+                    }
+                    detail={screenStatus}
+                  />
+                  {screenState === "selecting" ? (
+                    <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
+                      <label htmlFor="screen-source-select" className="veyra-label">
+                        Screen or window to share
+                      </label>
+                      <select
+                        id="screen-source-select"
+                        className="veyra-input"
+                        value={selectedSourceId}
+                        onChange={(event) => setSelectedSourceId(event.target.value)}
+                      >
+                        {screenSources.map((source) => (
+                          <option key={source.id} value={source.id}>
+                            {source.type === "screen" ? "Screen" : "Window"}: {source.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void startScreenCapture()}
+                          disabled={!selectedSourceId}
+                        >
+                          <Monitor size={14} /> Share selected source
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={cancelScreenSelection}>
+                          Cancel
+                        </Button>
+                      </div>
+                      <p className="text-[11px] leading-4 text-ink-faint">
+                        Only the source you choose is sampled. Raw frames stay in memory on this device, are
+                        never saved to disk, and are not sent to the cloud.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {!screenActive &&
+                        (screenState === "idle" || screenState === "error") && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void requestScreenAccess()}
+                            disabled={sessionStatus !== "active"}
+                          >
+                            <Monitor size={14} />
+                            {screenState === "error"
+                              ? "Try screen context again"
+                              : "Set up screen context"}
+                          </Button>
+                        )}
+                      {screenState === "requesting" && (
+                        <Button size="sm" variant="outline" disabled>
+                          Requesting screen access...
+                        </Button>
+                      )}
+                      {screenState === "starting" && (
+                        <Button size="sm" variant="outline" disabled>
+                          Starting screen context...
+                        </Button>
+                      )}
+                      {screenActive && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void (screenState === "paused"
+                                ? resumeScreenCapture()
+                                : pauseScreenCapture())
+                            }
+                          >
+                            {screenState === "paused" ? (
+                              <Play size={14} />
+                            ) : (
+                              <Pause size={14} />
+                            )}
+                            {screenState === "paused" ? "Resume screen" : "Pause screen"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void stopScreenCapture()}
+                          >
+                            <Square size={13} /> Stop screen
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {screenState === "error" && screenError && (
+                    <p role="alert" className="text-[11px] leading-4 text-danger">
+                      {screenError}
+                    </p>
+                  )}
+                </div>
               </div>
+
+              <Card>
+                <CardHeader className="border-b border-line">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-ink">Interview notes</h2>
+                    <span className="text-[11px] text-ink-faint">Local to this session</span>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-2 p-4">
+                  <label htmlFor="live-notes" className="veyra-label">
+                    Notes, reminders, or details from the interviewer
+                  </label>
+                  <textarea
+                    id="live-notes"
+                    className="veyra-input min-h-[88px] resize-y px-3 py-2 text-sm"
+                    value={notes}
+                    onChange={(event) => {
+                      setNotes(event.target.value);
+                      if (notesStatus) setNotesStatus(undefined);
+                    }}
+                    maxLength={8000}
+                    placeholder="e.g. Role focus, interviewer names, constraints mentioned, or points to include."
+                    disabled={!sessionId}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void saveNotes()}
+                      disabled={!sessionId || savingNotes}
+                    >
+                      {savingNotes ? "Saving..." : "Save notes"}
+                    </Button>
+                    {notesStatus && (
+                      <span role="status" className="text-[11px] leading-4 text-ink-soft">
+                        {notesStatus}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-4 text-ink-faint">
+                    Saved notes stay on this device and are included as context when VEYRA analyses questions in
+                    this session.
+                  </p>
+                </CardContent>
+              </Card>
             </div>
 
             <Card className="min-h-[420px]">

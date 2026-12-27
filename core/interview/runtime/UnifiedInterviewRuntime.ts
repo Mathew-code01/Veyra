@@ -123,6 +123,7 @@ export interface RuntimeSessionState {
   readonly turns: ConversationAnalysis[];
   readonly lastQuestionId?: string;
   readonly lastGuidance?: InterviewRuntimeResponse;
+  readonly notes?: string;
 }
 
 function nowIso(): string {
@@ -217,6 +218,30 @@ export class UnifiedInterviewRuntime {
     return next;
   }
 
+  public async updateSessionNotes(
+    sessionId: string,
+    notes: string,
+    signal?: AbortSignal,
+  ): Promise<RuntimeSessionState> {
+    const state = await this.requireSession(sessionId, signal);
+    if (typeof notes !== "string") {
+      throw InterviewError.invalidRequest("Session notes must be text.");
+    }
+    const normalized = notes.trim().slice(0, 8000);
+    const db = this.options.sessionRepository.getById(state.sessionId);
+    if (!db) throw InterviewError.invalidRequest(`Session ${sessionId} not found.`);
+    this.options.sessionRepository.updateSettings(state.sessionId, {
+      ...db.settings,
+      notes: normalized,
+    });
+    const next: RuntimeSessionState = {
+      ...state,
+      notes: normalized || undefined,
+    };
+    this.sessions.set(state.sessionId, next);
+    return next;
+  }
+
   public async completeSession(sessionId: string, report?: PracticeSessionReport, signal?: AbortSignal): Promise<RuntimeSessionState> {
     const state = await this.requireSession(sessionId, signal);
     const db = this.options.sessionRepository.getById(sessionId);
@@ -227,6 +252,20 @@ export class UnifiedInterviewRuntime {
     const next = { ...state, status: "completed" as SessionStatus };
     this.sessions.set(sessionId, next);
     return next;
+  }
+
+  /**
+   * Permanently delete a session owned by the active profile. Associated
+   * questions/answers are removed by the database foreign-key cascades.
+   */
+  public async deleteSession(sessionId: string, signal?: AbortSignal): Promise<void> {
+    const state = await this.requireSession(sessionId, signal);
+    const activeProfile = this.options.resolveProfileId?.();
+    if (activeProfile && state.profileId !== activeProfile) {
+      throw InterviewError.invalidRequest("Session does not belong to active profile.");
+    }
+    this.options.sessionRepository.deleteForProfile(state.sessionId, state.profileId);
+    this.sessions.delete(state.sessionId);
   }
 
   public async processQuestion(input: {
@@ -497,6 +536,7 @@ export class UnifiedInterviewRuntime {
       status: toRuntimeStatus(db.status, (((db.settings as any)?.interviewMode as InterviewRuntimeMode) ?? "practice")),
       turns: [],
       lastGuidance: (db.settings as any)?.runtimeGuidance,
+      notes: typeof (db.settings as any)?.notes === "string" ? (db.settings as any).notes : undefined,
     };
     this.sessions.set(sessionId, state);
     return state;
@@ -515,6 +555,7 @@ export class UnifiedInterviewRuntime {
       turns: prev?.turns ?? [],
       lastQuestionId: prev?.lastQuestionId,
       lastGuidance: (db.settings as any)?.runtimeGuidance ?? prev?.lastGuidance,
+      notes: typeof (db.settings as any)?.notes === "string" ? (db.settings as any).notes : prev?.notes,
     };
     this.sessions.set(sessionId, state);
     return state;
@@ -565,16 +606,40 @@ export class UnifiedInterviewRuntime {
         }
       }
     }
+    const notes = state.notes?.trim();
+    if (notes) {
+      items.push({
+        id: `session-notes:${state.sessionId}`,
+        source: "context",
+        text: `Interview notes: ${notes.slice(0, 2000)}`,
+        verified: false,
+      });
+    }
     if (this.options.contextManager) {
       try {
-        const ctx = await this.options.contextManager.query({ query, limit: 5, minScore: 0.35, signal });
-        const contexts = (ctx as any)?.contexts ?? [];
-        for (const c of contexts) {
-          const text = typeof c?.text === "string" ? c.text : typeof c?.content === "string" ? c.content : "";
-          if (text) items.push({ id: String(c?.id ?? randomUUID()), source: "context", text, verified: false });
+        // Strict profile scope prevents context from another workspace profile
+        // being retrieved into this session's guidance.
+        const ctx = await this.options.contextManager.query({
+          query,
+          limit: 5,
+          minScore: 0.2,
+          sourceTypes: ["document"],
+          scope: { profileId: state.profileId },
+          signal,
+        });
+        for (const c of ctx.contexts ?? []) {
+          if (c.text?.trim()) {
+            items.push({
+              id: String(c.id ?? randomUUID()),
+              source: "context",
+              text: c.text,
+              verified: false,
+            });
+          }
         }
       } catch {
-        // context retrieval is best-effort
+        if (signal?.aborted) throw InterviewError.cancelled({ stage: "engine" });
+        // Context retrieval is best-effort; candidate/memory/notes remain.
       }
     }
     return Object.freeze(items.slice(0, 12));

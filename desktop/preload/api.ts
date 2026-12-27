@@ -132,6 +132,20 @@ import type {
 } from "../../shared/contracts/audio.contract";
 
 import type {
+  AudioRuntimeBridgeEvent,
+  AudioRuntimeChunkRequest,
+  AudioRuntimeIpcResult,
+  AudioTranscriptionBridgeState,
+  AudioIngestResult,
+} from "../ipc/audio-runtime.ipc";
+
+import type {
+  CaptureSourceInfo,
+  ScreenCaptureEvent,
+  ScreenPermissionState,
+} from "../ipc/capture.ipc";
+
+import type {
   HardwareModelPlanResponse,
   HardwareSnapshotResponse,
   HardwareAssessmentResponse,
@@ -148,8 +162,12 @@ import {
   type UpdaterProgressPayload,
   type UpdaterStateChangePayload,
 } from "../../shared/contracts/updater.contract";
-import type { UpdaterCheckResult, UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
-import type { VeyraDesktopAPI, WindowOperationResult } from "./types";
+import type { UpdaterActionResult, UpdaterCheckResult, UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
+import type {
+  VeyraCaptureSessionInfo,
+  VeyraDesktopAPI,
+  WindowOperationResult,
+} from "./types";
 
 /**
  * Generic request shape accepted by the hardware API.
@@ -774,73 +792,183 @@ const audioApi: VeyraDesktopAPI["audio"] = {
  *
  * Do not expose ipcRenderer itself.
  */
-const audioRuntimeApi: VeyraDesktopAPI["audioRuntime"] = {
-  startLiveSession: async (
-    request: { readonly sessionId: string; readonly consentGiven?: boolean },
-  ): Promise<{
+const captureApi: VeyraDesktopAPI["capture"] = {
+  listSources: async (): Promise<{
     readonly success: boolean;
-    readonly data?: unknown;
+    readonly data?: { readonly sources: readonly CaptureSourceInfo[] };
     readonly error?: Error;
-  }> => {
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_SOURCES_LIST) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly sources: readonly CaptureSourceInfo[] };
+      readonly error?: Error;
+    }>,
+
+  getPermissionStatus: async (): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_PERMISSION_STATUS) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
+      readonly error?: Error;
+    }>,
+
+  requestPermission: async (): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_PERMISSION_REQUEST) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
+      readonly error?: Error;
+    }>,
+
+  start: async (request: {
+    readonly sourceId: string;
+    readonly runtimeSessionId?: string;
+  }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_START, request) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly session: VeyraCaptureSessionInfo };
+      readonly error?: Error;
+    }>,
+
+  pause: async (request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_PAUSE, request) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly session: VeyraCaptureSessionInfo };
+      readonly error?: Error;
+    }>,
+
+  resume: async (request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_RESUME, request) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly session: VeyraCaptureSessionInfo };
+      readonly error?: Error;
+    }>,
+
+  stop: async (request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_STOP, request) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly session: VeyraCaptureSessionInfo };
+      readonly error?: Error;
+    }>,
+
+  status: async (request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAPTURE_STATUS, request) as Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly session: VeyraCaptureSessionInfo };
+      readonly error?: Error;
+    }>,
+
+  onEvent: (callback: (event: ScreenCaptureEvent) => void): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: ScreenCaptureEvent,
+    ) => callback(payload);
+    ipcRenderer.on(IPC_CHANNELS.CAPTURE_EVENT, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CAPTURE_EVENT, listener);
+  },
+};
+
+const audioRuntimeApi: VeyraDesktopAPI["audioRuntime"] = {
+  startLiveSession: async (request: {
+    readonly sessionId: string;
+    readonly consentGiven?: boolean;
+    readonly permissionGranted?: boolean;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>> => {
     return ipcRenderer.invoke(
       IPC_CHANNELS.AUDIO_RUNTIME_SESSION_START,
       request,
-    ) as Promise<{
-      readonly success: boolean;
-      readonly data?: unknown;
-      readonly error?: Error;
-    }>;
+    ) as Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
   },
 
-  stopLiveSession: async (
-    request: { readonly sessionId: string },
-  ): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }> => {
+  stopLiveSession: async (request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<{ readonly sessionId: string }>> => {
     return ipcRenderer.invoke(
       IPC_CHANNELS.AUDIO_RUNTIME_SESSION_STOP,
       request,
-    ) as Promise<{
-      readonly success: boolean;
-      readonly data?: unknown;
-      readonly error?: Error;
-    }>;
+    ) as Promise<AudioRuntimeIpcResult<{ readonly sessionId: string }>>;
   },
 
-  liveSessionState: async (
-    request: { readonly sessionId: string },
-  ): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }> => {
+  pauseLiveSession: async (request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>> => {
+    return ipcRenderer.invoke(
+      IPC_CHANNELS.AUDIO_RUNTIME_SESSION_PAUSE,
+      request,
+    ) as Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
+  },
+
+  resumeLiveSession: async (request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>> => {
+    return ipcRenderer.invoke(
+      IPC_CHANNELS.AUDIO_RUNTIME_SESSION_RESUME,
+      request,
+    ) as Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
+  },
+
+  liveSessionState: async (request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>> => {
     return ipcRenderer.invoke(
       IPC_CHANNELS.AUDIO_RUNTIME_SESSION_STATE,
       request,
-    ) as Promise<{
-      readonly success: boolean;
-      readonly data?: unknown;
-      readonly error?: Error;
-    }>;
+    ) as Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
   },
 
-  submitTranscript: async (
-    request: { readonly sessionId: string; readonly text: string },
-  ): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }> => {
+  ingestChunk: async (
+    request: AudioRuntimeChunkRequest,
+  ): Promise<AudioRuntimeIpcResult<AudioIngestResult>> => {
+    return ipcRenderer.invoke(
+      IPC_CHANNELS.AUDIO_RUNTIME_CHUNK_INGEST,
+      request,
+    ) as Promise<AudioRuntimeIpcResult<AudioIngestResult>>;
+  },
+
+  submitTranscript: async (request: {
+    readonly sessionId: string;
+    readonly text: string;
+  }): Promise<AudioRuntimeIpcResult<unknown>> => {
     return ipcRenderer.invoke(
       IPC_CHANNELS.AUDIO_TRANSCRIPT_SUBMIT,
       request,
-    ) as Promise<{
-      readonly success: boolean;
-      readonly data?: unknown;
-      readonly error?: Error;
-    }>;
+    ) as Promise<AudioRuntimeIpcResult<unknown>>;
+  },
+
+  onEvent: (callback: (event: AudioRuntimeBridgeEvent) => void): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: AudioRuntimeBridgeEvent,
+    ) => callback(payload);
+    ipcRenderer.on(IPC_CHANNELS.AUDIO_RUNTIME_EVENT, listener);
+    return () =>
+      ipcRenderer.removeListener(IPC_CHANNELS.AUDIO_RUNTIME_EVENT, listener);
   },
 };
 
@@ -986,6 +1114,7 @@ export const api: VeyraDesktopAPI = Object.freeze({
     resumeSession: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.PRACTICE_RESUME_SESSION, request),
     completeSession: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.PRACTICE_COMPLETE_SESSION, request),
     getReport: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.PRACTICE_GET_REPORT, request),
+    deleteSession: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.PRACTICE_DELETE_SESSION, request),
   }),
   runtime: Object.freeze({
     createSession: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_CREATE_SESSION, request),
@@ -997,6 +1126,8 @@ export const api: VeyraDesktopAPI = Object.freeze({
     getState: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_GET_STATE, request),
     processQuestion: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_PROCESS_QUESTION, request),
     submitAnswer: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_SUBMIT_ANSWER, request),
+    deleteSession: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_DELETE_SESSION, request),
+    updateNotes: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_UPDATE_NOTES, request),
   }),
   platform: Object.freeze({
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_GET_STATE),
@@ -1055,6 +1186,17 @@ export const api: VeyraDesktopAPI = Object.freeze({
         readonly error?: Error;
       }>,
 
+    pasteSelection: (): Promise<{
+      readonly success: boolean;
+      readonly data?: { readonly text: string };
+      readonly error?: string;
+    }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.OVERLAY_PASTE_SELECTION) as Promise<{
+        readonly success: boolean;
+        readonly data?: { readonly text: string };
+        readonly error?: string;
+      }>,
+
     setOpacity: (opacity: number): Promise<{ readonly success: boolean; readonly error?: Error }> =>
       ipcRenderer.invoke(IPC_CHANNELS.OVERLAY_UPDATE, { opacity }) as Promise<{ readonly success: boolean; readonly error?: Error }>,
 
@@ -1072,11 +1214,11 @@ export const api: VeyraDesktopAPI = Object.freeze({
       const request: UpdaterCheckRequest = force ? { force: true } : {};
       return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES, request) as Promise<UpdaterCheckResult>;
     },
-    downloadUpdate: async (version?: string): Promise<{ readonly success: boolean; readonly error?: string }> => {
+    downloadUpdate: async (version?: string): Promise<UpdaterActionResult> => {
       const request: UpdaterDownloadRequest = version ? { version } : {};
       return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE, request) as Promise<{ readonly success: boolean; readonly error?: string }>;
     },
-    installUpdate: async (restartNow?: boolean): Promise<{ readonly success: boolean; readonly error?: string }> => {
+    installUpdate: async (restartNow?: boolean): Promise<UpdaterActionResult> => {
       const request: UpdaterInstallRequest = restartNow ? { restartNow } : {};
       return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.INSTALL_UPDATE, request) as Promise<{ readonly success: boolean; readonly error?: string }>;
     },
@@ -1091,6 +1233,9 @@ export const api: VeyraDesktopAPI = Object.freeze({
       const request: UpdaterSetAutoCheckRequest = { enabled };
       return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK, request) as Promise<{ readonly success: boolean; readonly error?: string }>;
     },
+    openReleases: (): Promise<UpdaterActionResult> => {
+      return ipcRenderer.invoke(UPDATER_IPC_CHANNELS.OPEN_RELEASES) as Promise<UpdaterActionResult>;
+    },
     onProgress: (callback: (progress: UpdaterProgressPayload) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, progress: UpdaterProgressPayload) => callback(progress);
       ipcRenderer.on(UPDATER_IPC_CHANNELS.ON_DOWNLOAD_PROGRESS, listener);
@@ -1104,4 +1249,5 @@ export const api: VeyraDesktopAPI = Object.freeze({
   }),
   audio: Object.freeze(audioApi),
   audioRuntime: Object.freeze(audioRuntimeApi),
+  capture: Object.freeze(captureApi),
 });

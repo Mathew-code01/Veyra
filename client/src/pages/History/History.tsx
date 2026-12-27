@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Clock, History as HistoryIcon, RefreshCw } from "lucide-react";
+import { ArrowRight, Clock, History as HistoryIcon, RefreshCw, Trash2 } from "lucide-react";
 
 import { PageContainer } from "@/components/layout/PageContainer";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -14,6 +14,41 @@ export function History() {
   const [sessions, setSessions] = useState<readonly any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [deletingId, setDeletingId] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
+
+  const removeSession = async (session: any) => {
+    const sessionId = String(session?.id ?? "");
+    if (!sessionId || deletingId) return;
+    const label = session.title ?? session.targetRole ?? "this session";
+    if (!window.confirm(`Delete "${label}" permanently? Its questions, answers, and notes will be removed.`)) {
+      return;
+    }
+    setDeletingId(sessionId);
+    setActionError(undefined);
+    try {
+      const runtime = window.veyra?.runtime;
+      const practice = window.veyra?.practice;
+      const result = runtime?.deleteSession
+        ? await runtime.deleteSession({ sessionId })
+        : practice?.deleteSession
+          ? await practice.deleteSession({ sessionId })
+          : undefined;
+      if (!result) {
+        throw new Error("Session deletion is unavailable. Open this workspace in VEYRA Desktop.");
+      }
+      if (!result.success) {
+        throw new Error(result.error?.message ?? "Failed to delete session.");
+      }
+      setSessions((current) => current.filter((item) => String(item?.id) !== sessionId));
+    } catch (cause) {
+      setActionError(
+        friendlyErrorMessage(cause, "VEYRA could not delete this session. Nothing was changed. Try again."),
+      );
+    } finally {
+      setDeletingId(undefined);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,6 +100,11 @@ export function History() {
           onRetry={() => void load()}
           retryLabel="Reload history"
         />
+      )}
+      {actionError && (
+        <p role="alert" className="rounded-xl border border-danger/30 bg-danger-surface px-4 py-3 text-sm text-danger">
+          {actionError}
+        </p>
       )}
 
       <Card>
@@ -119,7 +159,14 @@ export function History() {
                       <span>Domain: {session.domain ?? "—"}</span>
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {session.status !== "completed" && (
+                      <Link to={`/live?sessionId=${encodeURIComponent(session.id)}`}>
+                        <Button size="sm" variant="outline">
+                          Resume
+                        </Button>
+                      </Link>
+                    )}
                     <Link to={`/practice?sessionId=${encodeURIComponent(session.id)}`}>
                       <Button size="sm" variant="outline">
                         Open practice
@@ -130,6 +177,17 @@ export function History() {
                         Details <ArrowRight size={13} />
                       </Button>
                     </Link>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`Delete session ${session.title ?? session.id}`}
+                      title="Delete session permanently"
+                      disabled={Boolean(deletingId)}
+                      onClick={() => void removeSession(session)}
+                    >
+                      <Trash2 size={13} />
+                      {deletingId === session.id ? "Deleting..." : "Delete"}
+                    </Button>
                   </div>
                 </li>
               ))}

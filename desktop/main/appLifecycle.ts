@@ -1,6 +1,6 @@
 // desktop/main/appLifecycle.ts
 
-import { app, ipcMain, dialog, safeStorage } from "electron";
+import { app, ipcMain, dialog, safeStorage, BrowserWindow, systemPreferences } from "electron";
 import { join } from "node:path";
 
 import { AIManager } from "../../core/ai/AIManager";
@@ -48,6 +48,7 @@ import {
 import { closeDatabase, createDatabase, getDatabase } from "../../database/client";
 
 import { CandidateContextBuilder } from "../../core/candidate/services/CandidateContextBuilder";
+import { selectRelevantCandidateEvidence } from "../../core/candidate/services/CandidateEvidenceSelector";
 
 import { CandidateService } from "../../core/candidate/services/CandidateService";
 
@@ -117,10 +118,13 @@ import { registerWorkspaceProfileIpc } from "../ipc/workspace-profile.ipc";
 import { registerPracticeIpc } from "../ipc/practice.ipc";
 import { registerInterviewRuntimeIpc } from "../ipc/interview-runtime.ipc";
 import { registerAudioRuntimeIpc } from "../ipc/audio-runtime.ipc";
+import { selectTranscriptionAdapter } from "../audio/transcriptionAdapterSelection";
+import { IPC_CHANNELS } from "../../shared/constants/events";
 
 import { registerAudioIpc } from "../ipc/audio.ipc";
 
 import { registerCaptureIpc } from "../ipc/capture.ipc";
+import { createLocalOcrService } from "../vision/ocrService";
 
 import { registerVisionIpc } from "../ipc/vision.ipc";
 
@@ -781,16 +785,18 @@ async function initializeApplicationServices(): Promise<void> {
     aiManager: runtimeAIManager,
     providerSettingsRepository,
     resolveProfileId: () => activeProfileService.getActiveProfile(),
-    retrieveCandidateContext: async (_profileId, candidateId, _query, signal) => {
+    retrieveCandidateContext: async (_profileId, candidateId, query, signal) => {
       if (!candidateService || !candidateId) return [];
       try {
         const context = await candidateService.getContext({ candidateId, signal });
-        return (context.evidence ?? []).slice(0, 8).map((item: any) => ({
-          id: String(item.id ?? item.sourceId ?? "candidate-evidence"),
-          source: "candidate" as const,
-          text: String(item.text ?? item.summary ?? item.value ?? item.content ?? "").slice(0, 1200),
-          verified: item.verified === true,
-        })).filter((e: any) => e.text.trim().length > 0);
+        return selectRelevantCandidateEvidence(context.evidence ?? [], query, 8)
+          .map(({ evidence }) => ({
+            id: String(evidence.id ?? evidence.sourceId ?? "candidate-evidence"),
+            source: "candidate" as const,
+            text: String(evidence.text ?? "").slice(0, 1200),
+            verified: evidence.verified === true,
+          }))
+          .filter((item) => item.text.trim().length > 0);
       } catch {
         return [];
       }
@@ -816,6 +822,47 @@ async function initializeApplicationServices(): Promise<void> {
   cleanupAudioRuntimeIpc = registerAudioRuntimeIpc({
     runtime: interviewRuntime,
     getActiveProfileId: () => activeProfileService.getActiveProfile(),
+    getMicrophonePermission: () => {
+      try {
+        const raw = systemPreferences?.getMediaAccessStatus?.("microphone");
+        switch (raw) {
+          case "granted":
+            return "granted" as const;
+          case "denied":
+          case "restricted":
+            return "denied" as const;
+          case "not-determined":
+            return "prompt" as const;
+          default:
+            return "unknown" as const;
+        }
+      } catch {
+        return "unknown" as const;
+      }
+    },
+    createTranscriptionAdapter: async () => {
+      const profileId = activeProfileService.getActiveProfile();
+      if (!profileId) return undefined;
+      return selectTranscriptionAdapter({
+        profileId,
+        modelManager: modelSystem?.getModelManager(),
+        credentialResolver: secureCredentialResolver,
+        providerSettingsRepository,
+        cloudRegistry,
+      });
+    },
+    broadcastEvent: (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed()) continue;
+        const contents = window.webContents;
+        if (contents.isDestroyed()) continue;
+        try {
+          contents.send(IPC_CHANNELS.AUDIO_RUNTIME_EVENT, event);
+        } catch {
+          // A closing window must not interrupt capture or transcription.
+        }
+      }
+    },
     ipcMain,
   });
 
@@ -838,6 +885,21 @@ async function initializeApplicationServices(): Promise<void> {
    * --------------------------------------------------------------------------
    */
   cleanupCaptureIpc = registerCaptureIpc({
+    runtime: interviewRuntime,
+    getActiveProfileId: () => activeProfileService.getActiveProfile(),
+    createOcrService: () => createLocalOcrService(),
+    broadcastEvent: (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed()) continue;
+        const contents = window.webContents;
+        if (contents.isDestroyed()) continue;
+        try {
+          contents.send(IPC_CHANNELS.CAPTURE_EVENT, event);
+        } catch {
+          // A closing window must not interrupt screen context capture.
+        }
+      }
+    },
     ipcMain,
   });
 

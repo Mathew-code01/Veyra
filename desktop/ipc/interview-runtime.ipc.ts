@@ -20,7 +20,7 @@ export interface RegisterInterviewRuntimeIpcOptions {
   readonly authorizeStart?: () => void;
 }
 
-type State = { sessionId: string; profileId: string; candidateId?: string; mode: InterviewRuntimeMode; status: string; lastQuestionId?: string };
+type State = { sessionId: string; profileId: string; candidateId?: string; mode: InterviewRuntimeMode; status: string; lastQuestionId?: string; notes?: string };
 export type RuntimeStateResult = Result<State>;
 export type RuntimeProcessResult = Result<InterviewRuntimeResponse>;
 export type RuntimeAnswerResult = Result<InterviewRuntimeAnswerResult>;
@@ -65,6 +65,7 @@ export function registerInterviewRuntimeIpc(options: RegisterInterviewRuntimeIpc
     mode: s.mode,
     status: s.status,
     lastQuestionId: s.lastQuestionId,
+    notes: s.notes,
   });
 
   const createHandler = async (event: IpcMainInvokeEvent, raw: unknown): Promise<RuntimeStateResult> => {
@@ -184,6 +185,37 @@ export function registerInterviewRuntimeIpc(options: RegisterInterviewRuntimeIpc
     }
   };
 
+  const notesHandler = async (event: IpcMainInvokeEvent, raw: unknown): Promise<RuntimeStateResult> => {
+    try {
+      const profileId = requireProfile(event);
+      const input = asObject(raw);
+      const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+      if (!sessionId) return { success: false, error: new Error("sessionId is required.") };
+      if (typeof input.notes !== "string") return { success: false, error: new Error("notes must be a string.") };
+      if (input.notes.length > 8000) return { success: false, error: new Error("notes must be at most 8,000 characters.") };
+      await requireOwnedState(sessionId, profileId);
+      const state = await runtime.updateSessionNotes(sessionId, input.notes);
+      if (state.profileId !== profileId) throw new Error("Session does not belong to the active candidate profile.");
+      return { success: true, data: toState(state) };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error : new Error("Failed to update session notes.") };
+    }
+  };
+
+  const deleteHandler = async (event: IpcMainInvokeEvent, raw: unknown): Promise<Result<{ readonly sessionId: string }>> => {
+    try {
+      const profileId = requireProfile(event);
+      const input = asObject(raw);
+      const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+      if (!sessionId) return { success: false, error: new Error("sessionId is required.") };
+      await requireOwnedState(sessionId, profileId);
+      await runtime.deleteSession(sessionId);
+      return { success: true, data: { sessionId } };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error : new Error("Failed to delete session.") };
+    }
+  };
+
   ipcMain.handle(IPC_CHANNELS.RUNTIME_CREATE_SESSION, createHandler);
   ipcMain.handle(IPC_CHANNELS.RUNTIME_START_SESSION, stateHandler("start"));
   ipcMain.handle(IPC_CHANNELS.RUNTIME_PAUSE_SESSION, stateHandler("pause"));
@@ -193,12 +225,15 @@ export function registerInterviewRuntimeIpc(options: RegisterInterviewRuntimeIpc
   ipcMain.handle(IPC_CHANNELS.RUNTIME_GET_STATE, stateHandler("get"));
   ipcMain.handle(IPC_CHANNELS.RUNTIME_PROCESS_QUESTION, processHandler);
   ipcMain.handle(IPC_CHANNELS.RUNTIME_SUBMIT_ANSWER, answerHandler);
+  ipcMain.handle(IPC_CHANNELS.RUNTIME_DELETE_SESSION, deleteHandler);
+  ipcMain.handle(IPC_CHANNELS.RUNTIME_UPDATE_NOTES, notesHandler);
 
   return () => {
     for (const ch of [
       IPC_CHANNELS.RUNTIME_CREATE_SESSION, IPC_CHANNELS.RUNTIME_START_SESSION, IPC_CHANNELS.RUNTIME_PAUSE_SESSION,
       IPC_CHANNELS.RUNTIME_RESUME_SESSION, IPC_CHANNELS.RUNTIME_CANCEL_SESSION, IPC_CHANNELS.RUNTIME_COMPLETE_SESSION,
       IPC_CHANNELS.RUNTIME_GET_STATE, IPC_CHANNELS.RUNTIME_PROCESS_QUESTION, IPC_CHANNELS.RUNTIME_SUBMIT_ANSWER,
+      IPC_CHANNELS.RUNTIME_DELETE_SESSION, IPC_CHANNELS.RUNTIME_UPDATE_NOTES,
     ]) ipcMain.removeHandler(ch);
   };
 }

@@ -110,6 +110,22 @@ import type {
 } from "../../shared/contracts/audio.contract";
 
 import type {
+  AudioRuntimeBridgeEvent,
+  AudioRuntimeChunkRequest,
+  AudioRuntimeIpcResult,
+  AudioTranscriptionBridgeState,
+  AudioIngestResult,
+} from "../ipc/audio-runtime.ipc";
+
+import type {
+  CaptureSourceInfo,
+  ScreenCaptureEvent,
+  ScreenCaptureState,
+  ScreenCaptureStats,
+  ScreenPermissionState,
+} from "../ipc/capture.ipc";
+
+import type {
   InterviewAnalysisResult,
   InterviewTaskResult,
   InterviewExecuteAIResult,
@@ -122,6 +138,7 @@ import type {
 } from "../../shared/contracts/interview.contract";
 
 import type {
+  UpdaterActionResult,
   UpdaterCheckResult,
   UpdaterStatus,
   UpdateChannel,
@@ -291,6 +308,13 @@ export interface VeyraOverlayApi {
       readonly height?: number;
     };
     readonly error?: Error;
+  }>;
+
+  /** Import text the user explicitly copied from another application. */
+  pasteSelection(): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly text: string };
+    readonly error?: string;
   }>;
 
   setOpacity(opacity: number): Promise<{ readonly success: boolean; readonly error?: Error }>;
@@ -652,6 +676,8 @@ export interface VeyraDesktopAPI {
     readonly audio: VeyraAudioApi;
     readonly audioRuntime: VeyraAudioRuntimeApi;
 
+  readonly capture: VeyraCaptureApi;
+
   readonly practice: VeyraPracticeApi;
 
   readonly runtime: VeyraRuntimeApi;
@@ -744,11 +770,12 @@ export interface VeyraPlatformApi {
  */
 export interface VeyraUpdaterApi {
   checkForUpdates(force?: boolean): Promise<UpdaterCheckResult>;
-  downloadUpdate(version?: string): Promise<{ readonly success: boolean; readonly error?: string }>;
-  installUpdate(restartNow?: boolean): Promise<{ readonly success: boolean; readonly error?: string }>;
+  downloadUpdate(version?: string): Promise<UpdaterActionResult>;
+  installUpdate(restartNow?: boolean): Promise<UpdaterActionResult>;
   getStatus(): Promise<UpdaterStatus>;
   setChannel(channel: UpdateChannel): Promise<{ readonly success: boolean; readonly error?: string }>;
   setAutoCheck(enabled: boolean): Promise<{ readonly success: boolean; readonly error?: string }>;
+  openReleases(): Promise<UpdaterActionResult>;
   onProgress(callback: (progress: { readonly percent: number; readonly bytesDownloaded: number; readonly totalBytes: number; readonly speedBytesPerSecond: number; readonly phase: "downloading" | "verifying" | "installing" }) => void): () => void;
   onStateChange(callback: (status: UpdaterStatus) => void): () => void;
 }
@@ -849,88 +876,124 @@ export interface VeyraAudioApi {
   }>;
 }
 
+export interface VeyraCaptureSessionInfo {
+  readonly sessionId: string;
+  readonly sourceId: string;
+  readonly runtimeSessionId?: string;
+  readonly active: boolean;
+  readonly paused: boolean;
+  readonly sampling: boolean;
+  readonly startedAt: string;
+  readonly stoppedAt?: string;
+  readonly lastFrameAt?: string | null;
+  readonly state?: ScreenCaptureState;
+  readonly stats?: ScreenCaptureStats;
+}
+
 /**
- * Audio-to-runtime API exposed to the renderer.
+ * Main-process screen/window capture + local OCR.
  *
- * All operations go through IPC. The renderer never receives raw audio
- * buffers or direct microphone access.
+ * Capture starts only after an explicit permission request and explicit source
+ * selection. Raw frames stay in the main process; the renderer receives only
+ * metadata, OCR text, and guidance events.
  */
-export interface VeyraAudioRuntimeApi {
-  startLiveSession(request: {
-    readonly sessionId: string;
-    readonly consentGiven?: boolean;
-  }): Promise<{
+export interface VeyraCaptureApi {
+  listSources(): Promise<{
     readonly success: boolean;
-    readonly data?: unknown;
+    readonly data?: { readonly sources: readonly CaptureSourceInfo[] };
     readonly error?: Error;
   }>;
 
-  stopLiveSession(request: {
-    readonly sessionId: string;
-  }): Promise<{
+  getPermissionStatus(): Promise<{
     readonly success: boolean;
-    readonly data?: unknown;
+    readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
     readonly error?: Error;
   }>;
 
-  liveSessionState(request: {
-    readonly sessionId: string;
-  }): Promise<{
+  requestPermission(): Promise<{
     readonly success: boolean;
-    readonly data?: unknown;
+    readonly data?: { readonly permission: { readonly screen: ScreenPermissionState } };
     readonly error?: Error;
   }>;
 
-  submitTranscript(request: {
-    readonly sessionId: string;
-    readonly text: string;
+  start(request: {
+    readonly sourceId: string;
+    readonly runtimeSessionId?: string;
   }): Promise<{
     readonly success: boolean;
-    readonly data?: unknown;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
     readonly error?: Error;
   }>;
+
+  pause(request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }>;
+
+  resume(request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }>;
+
+  stop(request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }>;
+
+  status(request: { readonly sessionId: string }): Promise<{
+    readonly success: boolean;
+    readonly data?: { readonly session: VeyraCaptureSessionInfo };
+    readonly error?: Error;
+  }>;
+
+  /** Subscribe to capture state, frame metadata, OCR, and error events. */
+  onEvent(callback: (event: ScreenCaptureEvent) => void): () => void;
 }
 
 /**
  * Audio-to-runtime API exposed to the renderer.
  *
- * All operations go through IPC. The renderer never receives raw audio
- * buffers or direct microphone access.
+ * Microphone audio is captured in the trusted renderer only after an explicit
+ * permission request and is streamed to main as bounded PCM chunks for
+ * transcription. Raw audio is never returned to the renderer or persisted.
  */
 export interface VeyraAudioRuntimeApi {
   startLiveSession(request: {
     readonly sessionId: string;
     readonly consentGiven?: boolean;
-  }): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }>;
+    readonly permissionGranted?: boolean;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
 
   stopLiveSession(request: {
     readonly sessionId: string;
-  }): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }>;
+  }): Promise<AudioRuntimeIpcResult<{ readonly sessionId: string }>>;
+
+  pauseLiveSession(request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
+
+  resumeLiveSession(request: {
+    readonly sessionId: string;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
 
   liveSessionState(request: {
     readonly sessionId: string;
-  }): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }>;
+  }): Promise<AudioRuntimeIpcResult<AudioTranscriptionBridgeState>>;
+
+  ingestChunk(
+    request: AudioRuntimeChunkRequest,
+  ): Promise<AudioRuntimeIpcResult<AudioIngestResult>>;
 
   submitTranscript(request: {
     readonly sessionId: string;
     readonly text: string;
-  }): Promise<{
-    readonly success: boolean;
-    readonly data?: unknown;
-    readonly error?: Error;
-  }>;
+  }): Promise<AudioRuntimeIpcResult<unknown>>;
+
+  /** Subscribe to main-process state, transcript, and error events. */
+  onEvent(callback: (event: AudioRuntimeBridgeEvent) => void): () => void;
 }
 
 export interface VeyraPracticeApi {
@@ -943,6 +1006,7 @@ export interface VeyraPracticeApi {
   resumeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
   completeSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
   getReport(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  deleteSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: { readonly sessionId: string }; readonly error?: Error }>;
 }
 export interface VeyraRuntimeApi {
   createSession(request: { readonly mode: "practice" | "live"; readonly candidateId?: string; readonly targetRole?: string; readonly domain?: string; readonly interviewType?: string; readonly jobDescription?: string; readonly questionCount?: number; readonly title?: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
@@ -954,6 +1018,8 @@ export interface VeyraRuntimeApi {
   getState(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
   processQuestion(request: { readonly sessionId: string; readonly text: string; readonly source?: "typed" | "voice_transcript" | "screen_context" | "practice_answer"; readonly generateAI?: boolean; readonly aiProvider?: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
   submitAnswer(request: { readonly sessionId: string; readonly questionId: string; readonly answerText: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
+  deleteSession(request: { readonly sessionId: string }): Promise<{ readonly success: boolean; readonly data?: { readonly sessionId: string }; readonly error?: Error }>;
+  updateNotes(request: { readonly sessionId: string; readonly notes: string }): Promise<{ readonly success: boolean; readonly data?: any; readonly error?: Error }>;
 }
 export interface VeyraCandidateApi {
   listProfiles(): Promise<{

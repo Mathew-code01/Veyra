@@ -25,7 +25,7 @@ import type {
   AudioFormat,
 } from "../../core/audio/AudioCapture";
 
-import { DesktopAudioCapture } from "./DesktopAudioCapture";
+import { PushAudioCapture } from "./PushAudioCapture";
 
 // ============================================================================
 // TYPES
@@ -34,7 +34,11 @@ import { DesktopAudioCapture } from "./DesktopAudioCapture";
 export type CapturePermissionState = "granted" | "denied" | "prompt" | "unknown";
 
 export interface AudioCaptureLifecycleOptions {
-  /** Injected capture implementation (defaults to DesktopAudioCapture). */
+  /**
+   * Injected capture implementation (defaults to PushAudioCapture, which
+   * receives validated chunks from the trusted renderer over IPC; the main
+   * process never calls navigator.mediaDevices).
+   */
   readonly capture?: AudioCapture;
 
   readonly deviceId?: string;
@@ -82,8 +86,7 @@ export class AudioCaptureLifecycle {
   private readonly unsubscribeCapture: readonly (() => void)[];
 
   public constructor(options: AudioCaptureLifecycleOptions = {}) {
-    this.capture = options.capture ?? new DesktopAudioCapture({
-      deviceId: options.deviceId,
+    this.capture = options.capture ?? new PushAudioCapture({
       ...options.format,
     });
 

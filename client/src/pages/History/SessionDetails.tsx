@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, FileText, Sparkles } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, FileText, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -8,9 +8,12 @@ import { friendlyErrorMessage } from "@/lib/errors";
 
 export function SessionDetails() {
   const { sessionId = "" } = useParams();
+  const navigate = useNavigate();
   const [state, setState] = useState<any>();
   const [report, setReport] = useState<any>();
   const [error, setError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
   const [loading, setLoading] = useState(true);
   const practice = (window as any).veyra?.practice;
   const runtime = (window as any).veyra?.runtime;
@@ -32,6 +35,24 @@ export function SessionDetails() {
         } else {
           throw new Error("Session APIs unavailable.");
         }
+        // Merge runtime-only fields (notes and last guidance) for live sessions
+        // even when the practice view already supplied the base record.
+        if (runtime?.getState && !cancelled) {
+          try {
+            const runtimeRes = await runtime.getState({ sessionId });
+            if (runtimeRes?.success && runtimeRes.data && !cancelled) {
+              setState((current: any) => ({
+                ...(current ?? {}),
+                status: runtimeRes.data.status ?? current?.status,
+                mode: current?.mode ?? runtimeRes.data.mode,
+                notes: runtimeRes.data.notes,
+                lastGuidance: runtimeRes.data.lastGuidance,
+              }));
+            }
+          } catch {
+            // Runtime fields are additive; the session record still renders.
+          }
+        }
       } catch (e) {
         if (!cancelled) setError(friendlyErrorMessage(e, "VEYRA could not load this session. Try again."));
       } finally {
@@ -42,6 +63,36 @@ export function SessionDetails() {
       cancelled = true;
     };
   }, [sessionId, practice, runtime]);
+
+  const deleteSession = async () => {
+    if (deleting) return;
+    const label = state?.title ?? state?.targetRole ?? "this session";
+    if (!window.confirm(`Delete "${label}" permanently? Its questions, answers, and notes will be removed.`)) {
+      return;
+    }
+    setDeleting(true);
+    setActionError(undefined);
+    try {
+      const result = runtime?.deleteSession
+        ? await runtime.deleteSession({ sessionId })
+        : practice?.deleteSession
+          ? await practice.deleteSession({ sessionId })
+          : undefined;
+      if (!result) {
+        throw new Error("Session deletion is unavailable. Open this workspace in VEYRA Desktop.");
+      }
+      if (!result.success) {
+        throw new Error(result.error?.message ?? "Failed to delete session.");
+      }
+      navigate("/history", { replace: true });
+    } catch (cause) {
+      setActionError(
+        friendlyErrorMessage(cause, "VEYRA could not delete this session. Nothing was changed. Try again."),
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <PageContainer>
@@ -57,19 +108,43 @@ export function SessionDetails() {
             Persisted session state and available report data.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link to="/history">
             <Button variant="outline">
               <ArrowLeft size={14} /> Back
             </Button>
           </Link>
+          {state && state.status !== "completed" && (
+            <Link to={`/live?sessionId=${encodeURIComponent(sessionId)}`}>
+              <Button variant="outline">
+                <RotateCcw size={14} /> Resume live session
+              </Button>
+            </Link>
+          )}
           <Link to={`/practice?sessionId=${encodeURIComponent(sessionId)}`}>
             <Button>
               <Sparkles size={14} /> Open in practice
             </Button>
           </Link>
+          <Button
+            variant="outline"
+            onClick={() => void deleteSession()}
+            disabled={deleting}
+            className="border-rose-200 text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+          >
+            <Trash2 size={14} /> {deleting ? "Deleting..." : "Delete session"}
+          </Button>
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        >
+          {actionError}
+        </div>
+      )}
 
       {error && (
         <div
@@ -140,6 +215,27 @@ export function SessionDetails() {
                       <dt className="font-medium text-[#4E5A7E]">Current / last question</dt>
                       <dd className="mt-1.5 rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3 text-[#182044]">
                         {state.currentQuestion.text}
+                      </dd>
+                    </div>
+                  )}
+                  {state.notes && (
+                    <div className="pt-3">
+                      <dt className="font-medium text-[#4E5A7E]">Interview notes</dt>
+                      <dd className="mt-1.5 whitespace-pre-wrap rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3 text-[#182044]">
+                        {state.notes}
+                      </dd>
+                    </div>
+                  )}
+                  {state.lastGuidance?.questionText && (
+                    <div className="pt-3">
+                      <dt className="font-medium text-[#4E5A7E]">Last analysed question</dt>
+                      <dd className="mt-1.5 rounded-xl border border-[#E2E5EF] bg-[#F8F9FD] p-3 text-[#182044]">
+                        {state.lastGuidance.questionText}
+                        {state.lastGuidance.guidance?.headline && (
+                          <p className="mt-1 text-xs text-[#4E5A7E]">
+                            {state.lastGuidance.guidance.headline}
+                          </p>
+                        )}
                       </dd>
                     </div>
                   )}

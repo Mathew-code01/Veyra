@@ -17,6 +17,7 @@ export const UPDATER_IPC_CHANNELS = Object.freeze({
   SET_AUTO_CHECK: "updater:set-auto-check",
   ON_DOWNLOAD_PROGRESS: "updater:progress",
   ON_STATE_CHANGE: "updater:state-change",
+  OPEN_RELEASES: "updater:open-releases",
 } as const);
 
 export type UpdaterIpcChannel = (typeof UPDATER_IPC_CHANNELS)[keyof typeof UPDATER_IPC_CHANNELS];

@@ -15,7 +15,7 @@
 // - Window creation happens only in the main process.
 // ============================================================================
 
-import { app, BrowserWindow, screen } from "electron";
+import { app, BrowserWindow, clipboard, screen } from "electron";
 import path from "node:path";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
@@ -349,12 +349,32 @@ export function registerOverlayIpcHandlers(ipcMain: import("electron").IpcMain):
     return { success: true, data: getOverlayState() };
   });
 
+  // Explicit user-triggered import of text the user copied/highlighted in
+  // another application. Restricted to the overlay window, bounded in length,
+  // and never continuously monitored.
+  ipcMain.handle(IPC_CHANNELS.OVERLAY_PASTE_SELECTION, async (event: import("electron").IpcMainInvokeEvent) => {
+    requireValidSender(event);
+    const overlay = getOverlayWindow();
+    if (!overlay || overlay.webContents.id !== event.sender.id) {
+      throw new Error("Veyra overlay IPC request rejected: sender is not the overlay window.");
+    }
+    const text = (await clipboard.readText()).trim().slice(0, 4000);
+    if (!text) {
+      return {
+        success: false,
+        error: "No copied text found. Highlight and copy text from your interview window, then try again.",
+      };
+    }
+    return { success: true, data: { text } };
+  });
+
   return () => {
     for (const ch of [
       IPC_CHANNELS.OVERLAY_SHOW,
       IPC_CHANNELS.OVERLAY_HIDE,
       IPC_CHANNELS.OVERLAY_TOGGLE,
       IPC_CHANNELS.OVERLAY_UPDATE,
+      IPC_CHANNELS.OVERLAY_PASTE_SELECTION,
     ]) {
       ipcMain.removeHandler(ch);
     }
