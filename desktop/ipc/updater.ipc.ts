@@ -7,7 +7,8 @@
 // ============================================================================
 
 import { autoUpdater, type UpdateInfo, type ProgressInfo } from "electron-updater";
-import { ipcMain, type IpcMain, type IpcMainInvokeEvent, app, type BrowserWindow, dialog } from "electron";
+import { ipcMain, type IpcMain, type IpcMainInvokeEvent, app, type BrowserWindow, dialog, shell } from "electron";
+import { randomUUID } from "node:crypto";
 import Store from "electron-store";
 import { compareReleaseVersions, isSupportedReleaseVersion } from "../services/update-policy";
 
@@ -20,7 +21,14 @@ import {
   type UpdaterSetAutoCheckRequest,
   type UpdaterProgressPayload,
 } from "../../shared/contracts/updater.contract";
-import type { UpdaterStatus, UpdateChannel, UpdaterCheckResult } from "../../shared/types/updater";
+import type {
+  UpdaterActionResult,
+  UpdaterStatus,
+  UpdaterFailureKind,
+  UpdaterFailureStage,
+  UpdateChannel,
+  UpdaterCheckResult,
+} from "../../shared/types/updater";
 
 export interface UpdaterPlatformSupport {
   readonly supported: boolean;
@@ -63,7 +71,30 @@ export function validateUpdateFeedUrl(rawUrl: string | undefined): string | unde
   return parsed.toString().replace(/\/+$/, "");
 }
 
-export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = process.platform): string {
+export interface ClassifiedUpdaterError {
+  readonly message: string;
+  readonly kind: UpdaterFailureKind;
+}
+
+/**
+ * Redacts URLs, filesystem paths, and credential-like values from an updater
+ * error before it is written to local diagnostics. Raw updater errors can
+ * include local usernames and feed addresses and must never be exposed in UI.
+ */
+export function redactUpdaterErrorDetail(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown update error";
+  return raw
+    .replace(/https?:\/\/[^\s"']+/gi, "[url]")
+    .replace(/(?:[A-Za-z]:\\|\/)[^\s"']+/g, "[path]")
+    .replace(/\b(token|secret|password|key|authorization)\s*[=:]\s*[^\s,;]+/gi, "$1=[redacted]")
+    .slice(0, 240);
+}
+
+export function classifyUpdaterError(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+  stage: UpdaterFailureStage = "check",
+): ClassifiedUpdaterError {
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown update error";
   const lower = raw.toLowerCase();
 
@@ -76,32 +107,50 @@ export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = p
     lower.includes("err_internet_disconnected") ||
     lower.includes("network")
   ) {
-    return "Unable to reach the update server. Check your internet connection and try again.";
+    return { kind: "network", message: "Unable to reach the update server. Check your internet connection and try again." };
   }
 
   if (
     platform === "darwin" &&
     (lower.includes("code signature") || lower.includes("shipit") || lower.includes("codesign"))
   ) {
-    return "In-app macOS updates require a signed and notarized build. Download the latest DMG from VEYRA Releases.";
+    return {
+      kind: "signing",
+      message: "In-app macOS updates require a signed and notarized build. Download the latest DMG from VEYRA Releases.",
+    };
   }
 
   if (lower.includes("sha512") || lower.includes("checksum") || lower.includes("digest") || lower.includes("integrity")) {
-    return "The downloaded update failed integrity verification. Please retry the download.";
+    return { kind: "integrity", message: "The downloaded update failed integrity verification. Please retry the download." };
   }
 
   if (lower.includes("404") || lower.includes("cannot find latest") || lower.includes("no published versions")) {
-    return "No compatible release metadata was found for this platform and channel yet.";
+    return {
+      kind: "no-compatible-release",
+      message: "No compatible release metadata was found for this platform and channel yet.",
+    };
   }
 
   if (lower.includes("update feed url")) {
-    return "The configured update server address is invalid. It must use HTTPS without embedded credentials.";
+    return {
+      kind: "configuration",
+      message: "The configured update server address is invalid. It must use HTTPS without embedded credentials.",
+    };
   }
 
   // Never surface raw updater/IPC/provider errors: they can contain paths,
   // server details or implementation messages. Known cases are mapped above.
-  return "The update could not be completed. Check your connection and try again, or download the latest installer from VEYRA Releases.";
+  return {
+    kind: stage === "download" ? "download" : stage === "install" ? "install" : "check",
+    message: "The update could not be completed. Check your connection and try again, or download the latest installer from VEYRA Releases.",
+  };
 }
+
+export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = process.platform): string {
+  return classifyUpdaterError(error, platform, "check").message;
+}
+
+const RELEASES_URL = "https://github.com/Mathew-code01/Veyra/releases";
 
 interface UpdaterState {
   state: UpdaterStatus["state"];
@@ -115,6 +164,10 @@ interface UpdaterState {
   minimumSupportedVersion?: string;
   updateRequired: boolean;
   lastChecked?: string;
+  failureKind?: UpdaterFailureKind;
+  failureStage?: UpdaterFailureStage;
+  diagnosticId?: string;
+  installReady: boolean;
 }
 
 type UpdateInfoWithPolicy = UpdateInfo & {
@@ -224,6 +277,10 @@ function toStatusSnapshot(
     progress: state.progress,
     minimumSupportedVersion: state.minimumSupportedVersion,
     updateRequired: state.updateRequired,
+    ...(state.failureKind ? { failureKind: state.failureKind } : {}),
+    ...(state.failureStage ? { failureStage: state.failureStage } : {}),
+    ...(state.diagnosticId ? { diagnosticId: state.diagnosticId } : {}),
+    installReady: state.installReady,
   };
 }
 
@@ -272,6 +329,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       return isSupportedReleaseVersion(saved) ? saved : undefined;
     })(),
     updateRequired: false,
+    installReady: false,
   };
   state.updateRequired = state.minimumSupportedVersion
     ? compareReleaseVersions(currentVersion, state.minimumSupportedVersion) < 0
@@ -308,6 +366,34 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   };
 
   const emitState = () => broadcastState(getMainWindow(), currentVersion, support, state);
+  const clearFailure = () => {
+    state.error = undefined;
+    state.failureKind = undefined;
+    state.failureStage = undefined;
+    state.diagnosticId = undefined;
+  };
+  const recordFailure = (
+    stage: UpdaterFailureStage,
+    error: unknown,
+  ): { readonly message: string; readonly failureKind: UpdaterFailureKind; readonly diagnosticId: string; readonly failureStage: UpdaterFailureStage } => {
+    const classified = classifyUpdaterError(error, platform, stage);
+    const diagnosticId = `UPD-${randomUUID().slice(0, 8).toUpperCase()}`;
+    state.error = classified.message;
+    state.failureKind = classified.kind;
+    state.failureStage = stage;
+    state.diagnosticId = diagnosticId;
+    // Log only redacted details under the diagnostic ID. Support can correlate
+    // the UI reference with these local logs without exposing paths or URLs.
+    console.error(
+      `[Updater] diagnostic=${diagnosticId} stage=${stage} category=${classified.kind} detail=${redactUpdaterErrorDetail(error)}`,
+    );
+    return {
+      message: classified.message,
+      failureKind: classified.kind,
+      diagnosticId,
+      failureStage: stage,
+    };
+  };
   const activeSessionOrUnknown = (): boolean => {
     try {
       return options.isSessionActive?.() === true;
@@ -323,9 +409,16 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
     if (feedConfigurationError) {
       state.state = "error";
-      state.error = feedConfigurationError;
+      state.installReady = false;
+      const failure = recordFailure("check", new Error(feedConfigurationError));
       emitState();
-      return { success: false, error: feedConfigurationError };
+      return {
+        success: false,
+        error: failure.message,
+        failureKind: failure.failureKind,
+        failureStage: failure.failureStage,
+        diagnosticId: failure.diagnosticId,
+      };
     }
     if (state.state === "checking" || state.state === "downloading" || state.state === "installing") {
       return { success: false, error: "Update operation already in progress." };
@@ -339,7 +432,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     };
     const baseline = activeCheckBaseline;
     state.state = "checking";
-    state.error = undefined;
+    clearFailure();
     emitState();
 
     try {
@@ -370,6 +463,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
           canInstallDownloadedBaseline(baseline) &&
           baseline.latestVersion === result.updateInfo.version;
         state.state = keepDownloaded ? "downloaded" : "available";
+        state.installReady = keepDownloaded;
         state.latestVersion = result.updateInfo.version;
         state.releaseNotes = notes ?? (keepDownloaded ? baseline.releaseNotes : undefined);
         if (!keepDownloaded) state.progress = undefined;
@@ -399,6 +493,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         // A check that reports no newer version must not discard a package
         // that was already downloaded and verified for installation.
         state.state = "downloaded";
+        state.installReady = true;
         state.latestVersion = baseline.latestVersion;
         state.releaseNotes = baseline.releaseNotes;
         state.progress = baseline.progress;
@@ -419,6 +514,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       }
 
       state.state = "idle";
+      state.installReady = false;
       state.latestVersion = undefined;
       state.releaseNotes = undefined;
       state.progress = undefined;
@@ -433,28 +529,35 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         },
       };
     } catch (error) {
-      const errorMessage = formatUpdaterError(error, platform);
       state.lastChecked = new Date().toISOString();
-      state.error = errorMessage;
+      const failure = recordFailure("check", error);
       if (canInstallDownloadedBaseline(baseline)) {
         // A transient check failure (for example offline at startup) must not
         // turn a ready-to-install download into an unusable error state.
         state.state = "downloaded";
+        state.installReady = true;
         state.latestVersion = baseline.latestVersion;
         state.releaseNotes = baseline.releaseNotes;
         state.progress = baseline.progress;
       } else {
         state.state = "error";
+        state.installReady = false;
       }
       emitState();
 
-      return { success: false, error: errorMessage };
+      return {
+        success: false,
+        error: failure.message,
+        failureKind: failure.failureKind,
+        failureStage: failure.failureStage,
+        diagnosticId: failure.diagnosticId,
+      };
     } finally {
       activeCheckBaseline = undefined;
     }
   };
 
-  const performDownloadUpdate = async (): Promise<{ readonly success: boolean; readonly error?: string }> => {
+  const performDownloadUpdate = async (): Promise<UpdaterActionResult> => {
     if (!support.supported) {
       return { success: false, error: support.unsupportedReason };
     }
@@ -469,7 +572,8 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
 
     state.state = "downloading";
-    state.error = undefined;
+    state.installReady = false;
+    clearFailure();
     state.progress = undefined;
     emitState();
 
@@ -477,6 +581,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       await updater.downloadUpdate();
       const totalBytes = currentTotalBytes(state);
       state.state = "downloaded";
+      state.installReady = true;
       state.progress = {
         percent: 100,
         bytesDownloaded: totalBytes,
@@ -487,19 +592,28 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       emitState();
       return { success: true };
     } catch (error) {
-      const errorMessage = formatUpdaterError(error, platform);
+      const failure = recordFailure("download", error);
       state.state = "error";
-      state.error = errorMessage;
+      state.installReady = false;
       emitState();
-      return { success: false, error: errorMessage };
+      return {
+        success: false,
+        error: failure.message,
+        failureKind: failure.failureKind,
+        failureStage: failure.failureStage,
+        diagnosticId: failure.diagnosticId,
+      };
     }
   };
 
   const performInstallUpdate = async (
     restartNow = true,
-  ): Promise<{ readonly success: boolean; readonly error?: string }> => {
-    if (state.state !== "downloaded") {
+  ): Promise<UpdaterActionResult> => {
+    if (!state.installReady && state.state !== "downloaded") {
       return { success: false, error: "No downloaded update ready to install." };
+    }
+    if (state.state === "installing") {
+      return { success: false, error: "Update installation is already in progress." };
     }
     if (activeSessionOrUnknown()) {
       return {
@@ -515,19 +629,28 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
 
     state.state = "installing";
+    clearFailure();
     emitState();
 
     try {
       updater.quitAndInstall(false, true);
       state.state = "installed";
+      state.installReady = false;
       emitState();
       return { success: true };
     } catch (error) {
-      const errorMessage = formatUpdaterError(error, platform);
+      const failure = recordFailure("install", error);
+      // Keep the verified package marked ready so the user can retry the
+      // installation without downloading it again.
       state.state = "error";
-      state.error = errorMessage;
       emitState();
-      return { success: false, error: errorMessage };
+      return {
+        success: false,
+        error: failure.message,
+        failureKind: failure.failureKind,
+        failureStage: failure.failureStage,
+        diagnosticId: failure.diagnosticId,
+      };
     }
   };
 
@@ -591,7 +714,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   const handleDownloadUpdate = async (
     event: IpcMainInvokeEvent,
     request?: UpdaterDownloadRequest,
-  ): Promise<{ readonly success: boolean; readonly error?: string }> => {
+  ): Promise<UpdaterActionResult> => {
     assertValidIpcSender(event, getMainWindow());
     if (
       request !== undefined &&
@@ -610,7 +733,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   const handleInstallUpdate = async (
     event: IpcMainInvokeEvent,
     request?: UpdaterInstallRequest,
-  ): Promise<{ readonly success: boolean; readonly error?: string }> => {
+  ): Promise<UpdaterActionResult> => {
     assertValidIpcSender(event, getMainWindow());
     if (
       request !== undefined &&
@@ -671,8 +794,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     state.state = "idle";
     state.latestVersion = undefined;
     state.releaseNotes = undefined;
-    state.error = undefined;
+    clearFailure();
     state.progress = undefined;
+    state.installReady = false;
     updater.autoInstallOnAppQuit = false;
     updaterSettings.set("channel", request.channel);
     updater.channel = request.channel === "beta" ? "beta" : "latest";
@@ -703,12 +827,24 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     return { success: true };
   };
 
+  const handleOpenReleases = async (event: IpcMainInvokeEvent): Promise<UpdaterActionResult> => {
+    assertValidIpcSender(event, getMainWindow());
+    try {
+      // Fixed trusted HTTPS destination; no renderer-provided URL is accepted.
+      await shell.openExternal(RELEASES_URL);
+      return { success: true };
+    } catch {
+      return { success: false, error: "Could not open the VEYRA Releases page in your browser." };
+    }
+  };
+
   main.handle(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES, handleCheckForUpdates);
   main.handle(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE, handleDownloadUpdate);
   main.handle(UPDATER_IPC_CHANNELS.INSTALL_UPDATE, handleInstallUpdate);
   main.handle(UPDATER_IPC_CHANNELS.GET_STATUS, handleGetStatus);
   main.handle(UPDATER_IPC_CHANNELS.SET_CHANNEL, handleSetChannel);
   main.handle(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK, handleSetAutoCheck);
+  main.handle(UPDATER_IPC_CHANNELS.OPEN_RELEASES, handleOpenReleases);
 
   updater.on("update-available", (info: UpdateInfo) => {
     if (info?.version && info.version !== currentVersion && state.state === "checking") {
@@ -717,6 +853,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         activeCheckBaseline.latestVersion === info.version;
       state.latestVersion = info.version;
       state.state = keepDownloaded ? "downloaded" : "available";
+      state.installReady = keepDownloaded;
       if (!keepDownloaded) state.progress = undefined;
       emitState();
     }
@@ -726,12 +863,14 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     if (state.state === "checking") {
       if (canInstallDownloadedBaseline(activeCheckBaseline)) {
         state.state = "downloaded";
+        state.installReady = true;
         state.latestVersion = activeCheckBaseline.latestVersion;
         state.releaseNotes = activeCheckBaseline.releaseNotes;
         state.progress = activeCheckBaseline.progress;
       } else {
         state.latestVersion = undefined;
         state.state = "idle";
+        state.installReady = false;
       }
       emitState();
     }
@@ -739,6 +878,8 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("update-downloaded", (info: UpdateInfo) => {
     state.state = "downloaded";
+    state.installReady = true;
+    clearFailure();
     if (info?.version) {
       state.latestVersion = info.version;
     }
@@ -759,7 +900,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("error", (error: Error) => {
     if (state.state !== "downloading" && state.state !== "installing" && state.state !== "checking") {
-      state.error = formatUpdaterError(error, platform);
+      recordFailure(state.installReady ? "install" : state.latestVersion ? "download" : "check", error);
       if (state.state !== "downloaded") {
         state.state = "error";
       }
@@ -790,6 +931,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     main.removeHandler(UPDATER_IPC_CHANNELS.GET_STATUS);
     main.removeHandler(UPDATER_IPC_CHANNELS.SET_CHANNEL);
     main.removeHandler(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK);
+    main.removeHandler(UPDATER_IPC_CHANNELS.OPEN_RELEASES);
     updater.removeAllListeners();
   };
 }

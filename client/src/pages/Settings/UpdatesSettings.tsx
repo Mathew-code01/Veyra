@@ -6,7 +6,6 @@ import {
   Clock,
   Download,
   ExternalLink,
-  HardDrive,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -37,6 +36,16 @@ export function UpdatesSettings() {
   const [error, setError] = useState("");
   const [updatesSupported, setUpdatesSupported] = useState(true);
   const [unsupportedReason, setUnsupportedReason] = useState("");
+  const [failureKind, setFailureKind] = useState<string>();
+  const [failureStage, setFailureStage] = useState<string>();
+  const [diagnosticId, setDiagnosticId] = useState<string>();
+  const [installReady, setInstallReady] = useState(false);
+
+  const clearFailureState = () => {
+    setFailureKind(undefined);
+    setFailureStage(undefined);
+    setDiagnosticId(undefined);
+  };
 
   useEffect(() => {
     let active = true;
@@ -87,6 +96,9 @@ export function UpdatesSettings() {
               } else if (result.state === "error") {
                 setStatus("error");
                 setError(result.error ?? "Unknown error");
+              } else {
+                if (result.error) setError(result.error);
+                if (result.state === "idle") setStatus("up-to-date");
               }
             } else if (result.state === "error") {
               setStatus("error");
@@ -98,6 +110,10 @@ export function UpdatesSettings() {
             setUpdateRequired(result.updateRequired === true);
             setUpdatesSupported(result.supported !== false);
             setUnsupportedReason(result.unsupportedReason ?? "");
+            setInstallReady(result.installReady === true);
+            setFailureKind(result.failureKind);
+            setFailureStage(result.failureStage);
+            setDiagnosticId(result.diagnosticId);
             if (result.lastChecked) {
               const date = new Date(result.lastChecked);
               setLastChecked(date.toLocaleString());
@@ -139,6 +155,10 @@ export function UpdatesSettings() {
             setUpdateRequired(nextStatus.updateRequired === true);
             setUpdatesSupported(nextStatus.supported !== false);
             setUnsupportedReason(nextStatus.unsupportedReason ?? "");
+            setInstallReady(nextStatus.installReady === true);
+            setFailureKind(nextStatus.failureKind);
+            setFailureStage(nextStatus.failureStage);
+            setDiagnosticId(nextStatus.diagnosticId);
             if (nextStatus.lastChecked) {
               const date = new Date(nextStatus.lastChecked);
               setLastChecked(date.toLocaleString());
@@ -149,7 +169,7 @@ export function UpdatesSettings() {
               setChecking(false);
             }
             if (nextStatus.state !== "error") {
-              setError("");
+              setError(nextStatus.error ?? "");
             }
             if (nextStatus.state === "available") {
               setDownloading(false);
@@ -204,6 +224,7 @@ export function UpdatesSettings() {
       return;
     }
     setChecking(true);
+    clearFailureState();
     setError("");
     setStatus("up-to-date");
     try {
@@ -215,18 +236,24 @@ export function UpdatesSettings() {
             setReleaseNotes(result.data.releaseNotes ?? "");
             setMinimumSupportedVersion(result.data.minimumSupportedVersion ?? "");
             setUpdateRequired(result.data.updateRequired === true);
+            setInstallReady(result.data.downloaded === true);
             setDownloading(false);
             setStatus(result.data.downloaded ? "downloaded" : "available");
           } else {
             setStatus("up-to-date");
             setLatestVersion("");
             setUpdateRequired(false);
+            setInstallReady(false);
           }
+          clearFailureState();
           const date = new Date();
           setLastChecked(date.toLocaleString());
         } else {
           setStatus("error");
           setError(result.error ?? "Failed to check for updates");
+          setFailureKind(result.failureKind);
+          setFailureStage(result.failureStage);
+          setDiagnosticId(result.diagnosticId);
         }
       } else {
         setStatus("error");
@@ -242,16 +269,22 @@ export function UpdatesSettings() {
 
   const handleDownload = async () => {
     setDownloading(true);
+    clearFailureState();
     setError("");
     try {
       if (window.veyra?.updater?.downloadUpdate) {
         const result = await window.veyra.updater.downloadUpdate(latestVersion);
         if (!result.success) {
           setError(result.error ?? "Download failed");
+          setFailureKind(result.failureKind);
+          setFailureStage(result.failureStage);
+          setDiagnosticId(result.diagnosticId);
+          setInstallReady(false);
           setDownloading(false);
           setStatus("error");
         } else {
           setDownloading(false);
+          setInstallReady(true);
           setStatus("downloaded");
         }
       }
@@ -270,6 +303,9 @@ export function UpdatesSettings() {
           const result = await window.veyra.updater.installUpdate(false);
           if (!result.success) {
             setError(result.error ?? "Failed to queue update installation");
+            setFailureKind(result.failureKind);
+            setFailureStage(result.failureStage);
+            setDiagnosticId(result.diagnosticId);
             setStatus("error");
             return;
           }
@@ -282,6 +318,7 @@ export function UpdatesSettings() {
       return;
     }
 
+    clearFailureState();
     setStatus("installing");
     setDownloading(false);
     try {
@@ -289,12 +326,38 @@ export function UpdatesSettings() {
         const result = await window.veyra.updater.installUpdate(true);
         if (!result.success) {
           setError(result.error ?? "Install failed");
+          setFailureKind(result.failureKind);
+          setFailureStage(result.failureStage);
+          setDiagnosticId(result.diagnosticId);
           setStatus("error");
         }
       }
     } catch (err) {
       setError(friendlyErrorMessage(err, "Install failed"));
       setStatus("error");
+    }
+  };
+
+  const retryFailedUpdateAction = async () => {
+    if (failureStage === "download" && latestVersion) {
+      await handleDownload();
+      return;
+    }
+    if (failureStage === "install" && installReady) {
+      await handleInstall(true);
+      return;
+    }
+    await checkForUpdates();
+  };
+
+  const openReleasesPage = async () => {
+    try {
+      const result = await window.veyra?.updater?.openReleases?.();
+      if (result && !result.success) {
+        setError(result.error ?? "Could not open the VEYRA Releases page.");
+      }
+    } catch {
+      setError("Could not open the VEYRA Releases page.");
     }
   };
 
@@ -311,7 +374,9 @@ export function UpdatesSettings() {
           setReleaseNotes("");
           setDownloadProgress(0);
           setInstallQueued(false);
+          setInstallReady(false);
           setError("");
+          clearFailureState();
           setStatus("up-to-date");
         }
       }
@@ -336,6 +401,74 @@ export function UpdatesSettings() {
       setError(err instanceof Error ? err.message : "Failed to update automatic check setting");
     }
   };
+
+  const currentIsPrerelease = /-beta\.\d+$/.test(currentVersion);
+  const showErrorBanner = Boolean(error) && (status === "error" || status === "downloaded");
+  const errorGuidance = (() => {
+    const fallback = error || "The update could not be completed.";
+    switch (failureKind) {
+      case "no-compatible-release":
+        return {
+          title: "No compatible release for this device",
+          detail: "We could not find a published release for your platform and channel yet. Try again later or download an installer from GitHub Releases.",
+          retryLabel: "Check again",
+        };
+      case "network":
+        return {
+          title: "Can't reach the update service",
+          detail: "Check your internet connection and try again. Your current VEYRA installation is unchanged.",
+          retryLabel: "Try again",
+        };
+      case "integrity":
+        return {
+          title: "Update verification failed",
+          detail: "The downloaded update did not pass integrity verification and was not installed. Retry the download or install manually from GitHub Releases.",
+          retryLabel: failureStage === "install" ? "Retry install" : "Retry download",
+        };
+      case "signing":
+        return {
+          title: "This update requires a signed build",
+          detail: "In-app updates on this platform require a signed and notarized package. Download the latest installer from GitHub Releases.",
+          retryLabel: "Check again",
+        };
+      case "configuration":
+        return {
+          title: "Update service is not configured correctly",
+          detail: fallback,
+          retryLabel: "Try again",
+        };
+      case "download":
+        return {
+          title: "Update download failed",
+          detail: "The update did not finish downloading. Your current version is unchanged. Retry the download or use GitHub Releases as a fallback.",
+          retryLabel: "Retry download",
+        };
+      case "install":
+        return {
+          title: "Update installation failed",
+          detail: "VEYRA could not start the installer. Your downloaded update is still ready to retry, or you can install the latest version from GitHub Releases.",
+          retryLabel: "Retry install",
+        };
+      default:
+        return failureStage === "download"
+          ? {
+              title: "Update download failed",
+              detail: fallback,
+              retryLabel: "Retry download",
+            }
+          : failureStage === "install"
+            ? {
+                title: "Update installation failed",
+                detail: fallback,
+                retryLabel: "Retry install",
+              }
+            : {
+                title: "Couldn't check for updates",
+                detail: fallback,
+                retryLabel: "Try again",
+              };
+    }
+  })();
 
   return (
     <div className="space-y-6">
@@ -483,32 +616,61 @@ export function UpdatesSettings() {
           </div>
         )}
 
-        {/* Up to date confirmation banner */}
-        {status === "up-to-date" && !checking && !downloading && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3 text-xs text-emerald-900">
-            <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
-            <span>You are on the latest version of VEYRA Desktop.</span>
+        {/* Up to date / channel status banner */}
+        {status === "up-to-date" && !checking && !downloading && !error && (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3 text-xs text-emerald-900">
+            <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" />
+            <span>
+              {channel === "stable" && currentIsPrerelease
+                ? `You're running Early Access Beta v${currentVersion}. No newer Stable release is available yet; switch to the Beta channel to check for Beta updates.`
+                : channel === "beta" && currentIsPrerelease
+                  ? `You're on the latest Beta build (v${currentVersion}) available on the Beta channel.`
+                  : channel === "beta"
+                    ? `You're up to date on the Beta channel (v${currentVersion}).`
+                    : `You are on the latest Stable version of VEYRA Desktop (v${currentVersion}).`}
+            </span>
           </div>
         )}
 
-        {/* Error state */}
-        {status === "error" && error && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-100 bg-red-50/60 p-3 text-xs text-red-900">
-            <div className="flex items-center gap-2">
-              <AlertCircle size={15} className="shrink-0 text-red-600" />
-              <span>{error}</span>
+        {/* Error state with recovery actions */}
+        {showErrorBanner && (
+          <div className="mt-4 rounded-lg border border-red-100 bg-red-50/70 p-4 text-xs text-red-950" role="alert">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 gap-2">
+                <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-600" />
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-semibold">{errorGuidance.title}</p>
+                  <p className="leading-5 text-red-900">{errorGuidance.detail}</p>
+                  {status === "downloaded" && installReady && (
+                    <p className="leading-5 text-red-900">
+                      Your downloaded update is still ready to install once a check succeeds.
+                    </p>
+                  )}
+                  {diagnosticId && (
+                    <p className="font-mono text-[10px] text-red-800/80">
+                      Diagnostic reference: {diagnosticId} (no personal data; add it when requesting support)
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {updatesSupported && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void retryFailedUpdateAction()}
+                    disabled={checking || downloading}
+                  >
+                    <RefreshCw size={12} />
+                    <span>{errorGuidance.retryLabel}</span>
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => void openReleasesPage()}>
+                  <ExternalLink size={12} />
+                  <span>GitHub Releases</span>
+                </Button>
+              </div>
             </div>
-            {updatesSupported && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void (latestVersion ? handleDownload() : checkForUpdates())}
-                disabled={checking || downloading}
-              >
-                <RefreshCw size={12} />
-                <span>Retry</span>
-              </Button>
-            )}
           </div>
         )}
 
@@ -551,7 +713,7 @@ export function UpdatesSettings() {
               Check for updates automatically
             </p>
             <p className="text-[11px] text-[#8891A9]">
-              Receive in-app alerts when a new signed release is verified.
+              Check GitHub Releases for compatible updates while VEYRA is open.
             </p>
           </div>
           <button
@@ -576,12 +738,13 @@ export function UpdatesSettings() {
       <div className="rounded-xl border border-indigo-100 bg-[#F8F7FF] p-4 text-xs text-[#182044]">
         <div className="flex items-center gap-2 font-semibold text-sm text-[#5638C4]">
           <ShieldCheck size={16} />
-          <span>Signed release distribution & integrity</span>
+          <span>Release distribution &amp; integrity</span>
         </div>
         <p className="mt-1 leading-relaxed text-[#4E5A7E]">
-          Stable updates are published through GitHub Releases over HTTPS. The updater validates
-          the package metadata and digest supplied by the release. macOS packages remain unsigned
-          until VEYRA has Apple Developer signing and notarization credentials. Portable Windows
+          Releases are published through GitHub Releases over HTTPS. The updater validates the package
+          metadata and digest supplied by the release, and does not install a package that fails
+          verification. Current Early Access Beta builds are unsigned, so Windows may show an
+          &ldquo;Unknown Publisher&rdquo; prompt. Stable releases require signed packages. Portable Windows
           builds use manual downloads and do not receive NSIS in-app updates.
         </p>
       </div>
