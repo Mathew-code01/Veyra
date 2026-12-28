@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -190,6 +190,12 @@ export function LiveInterview() {
   const audioRuntime = window.veyra?.audioRuntime;
   const screenCapture = window.veyra?.capture;
 
+  const refresh = useCallback(async (id: string) => {
+    if (!runtime?.getState || !id) return;
+    const result = await runtime.getState({ sessionId: id });
+    if (result?.success) setRuntimeState(result.data as RuntimeState);
+  }, [runtime]);
+
   const audioStatus = useMemo(() => {
     switch (micState) {
       case "requesting-permission":
@@ -294,7 +300,7 @@ export function LiveInterview() {
       active = false;
       unsubscribe();
     };
-  }, [sessionId, runtime, audioRuntime]);
+  }, [sessionId, runtime, audioRuntime, refresh]);
 
   useEffect(() => {
     if (!screenCapture || !sessionId) return;
@@ -374,12 +380,6 @@ export function LiveInterview() {
     },
     [],
   );
-
-  const refresh = async (id: string) => {
-    if (!runtime?.getState || !id) return;
-    const result = await runtime.getState({ sessionId: id });
-    if (result?.success) setRuntimeState(result.data as RuntimeState);
-  };
 
   const createSession = async () => {
     setBusy(true);
