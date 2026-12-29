@@ -360,6 +360,87 @@ describe("registerUpdaterIpc", () => {
     expect((await handlers.get(UPDATER_IPC_CHANNELS.SET_AUTO_CHECK)!(makeEvent(), { enabled: "false" })).success).toBe(false);
   });
 
+  it("defaults prerelease builds to the beta channel unless the user saved a channel", async () => {
+    const betaUpdater = new MockUpdater();
+    const betaIpc = makeIpcMain();
+    const betaWindow = makeWindow();
+    registerUpdaterIpc({
+      ipcMain: betaIpc.ipcMain,
+      mainWindow: betaWindow.window,
+      updater: betaUpdater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.8-beta.3",
+      isPackaged: true,
+      platform: "win32",
+      env: { VEYRA_UPDATE_FEED_URL: "https://updates.veyra.example/releases" },
+    });
+    expect(betaUpdater.channel).toBe("beta");
+    expect(betaUpdater.allowPrerelease).toBe(true);
+    expect(betaUpdater.setFeedURL).toHaveBeenCalledWith({
+      provider: "generic",
+      url: "https://updates.veyra.example/releases",
+      channel: "beta",
+    });
+    const betaStatus = await betaIpc.handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(betaStatus.channel).toBe("beta");
+
+    const explicitStableUpdater = new MockUpdater();
+    registerUpdaterIpc({
+      ipcMain: makeIpcMain().ipcMain,
+      mainWindow: makeWindow().window,
+      updater: explicitStableUpdater,
+      settingsStore: makeStore({ channel: "stable" }),
+      appVersion: "0.5.8-beta.3",
+      isPackaged: true,
+      platform: "win32",
+      env: {},
+    });
+    expect(explicitStableUpdater.channel).toBe("latest");
+    expect(explicitStableUpdater.allowPrerelease).toBe(false);
+
+    const stableUpdater = new MockUpdater();
+    registerUpdaterIpc({
+      ipcMain: makeIpcMain().ipcMain,
+      mainWindow: makeWindow().window,
+      updater: stableUpdater,
+      settingsStore: makeStore(),
+      appVersion: "0.5.8",
+      isPackaged: true,
+      platform: "win32",
+      env: {},
+    });
+    expect(stableUpdater.channel).toBe("latest");
+    expect(stableUpdater.allowPrerelease).toBe(false);
+  });
+
+  it("validates Beta.3 updater metadata and version ordering for the Beta channel", () => {
+    expect(compareReleaseVersions("0.5.8-beta.3", "0.5.8-beta.2")).toBeGreaterThan(0);
+    const parsed = parseUpdateInfo(
+      [
+        "version: 0.5.8-beta.3",
+        "files:",
+        "  - url: Veyra-Setup-0.5.8-beta.3.exe",
+        "    sha512: beta3sha512",
+        "    size: 321",
+        "path: Veyra-Setup-0.5.8-beta.3.exe",
+        "sha512: beta3sha512",
+        "releaseDate: '2026-12-29T00:00:00.000Z'",
+        "",
+      ].join("\n"),
+      "beta.yml",
+      new URL("https://github.com/Mathew-code01/Veyra/releases/download/v0.5.8-beta.3/beta.yml"),
+    ) as unknown as {
+      version?: string;
+      path?: string;
+      sha512?: string;
+      files?: Array<{ url?: string; sha512?: string }>;
+    };
+    expect(parsed.version).toBe("0.5.8-beta.3");
+    expect(parsed.path).toBe("Veyra-Setup-0.5.8-beta.3.exe");
+    expect(parsed.sha512).toBe("beta3sha512");
+    expect(parsed.files?.[0]?.sha512).toBe("beta3sha512");
+  });
+
   it("reports invalid update-feed configuration without changing the selected channel", async () => {
     const updater = new MockUpdater();
     const { ipcMain, handlers } = makeIpcMain();

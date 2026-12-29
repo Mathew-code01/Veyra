@@ -11,6 +11,7 @@ import { ipcMain, type IpcMain, type IpcMainInvokeEvent, app, type BrowserWindow
 import { randomUUID } from "node:crypto";
 import Store from "electron-store";
 import { compareReleaseVersions, isSupportedReleaseVersion } from "../services/update-policy";
+import { isPrereleaseVersion } from "../../shared/utils/version";
 
 import {
   UPDATER_IPC_CHANNELS,
@@ -318,7 +319,17 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     typeof options.mainWindow === "function" ? options.mainWindow() : options.mainWindow ?? null;
   const main = options.ipcMain ?? ipcMain;
 
-  const initialChannel = updaterSettings.get<UpdateChannel>("channel", "stable");
+  // Pre-release builds default to the Beta channel when the user has not
+  // chosen one explicitly, so a fresh Beta install can discover beta*.yml.
+  // An explicit saved choice ("stable" or "beta") is always respected.
+  const savedChannel = updaterSettings.get<UpdateChannel | null>("channel", null);
+  const defaultChannel: UpdateChannel = isPrereleaseVersion(currentVersion)
+    ? "beta"
+    : "stable";
+  const initialChannel: UpdateChannel =
+    savedChannel === "beta" || savedChannel === "stable"
+      ? savedChannel
+      : defaultChannel;
   const state: UpdaterState = {
     state: "idle",
     channel: initialChannel === "beta" ? "beta" : "stable",
