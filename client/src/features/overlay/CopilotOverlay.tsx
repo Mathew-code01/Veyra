@@ -13,7 +13,10 @@ import {
   EyeOff,
   Maximize2,
   Mic,
+  MicOff,
   Minus,
+  Monitor,
+  MonitorOff,
   Pause,
   Pin,
   Play,
@@ -23,6 +26,18 @@ import {
 } from "lucide-react";
 
 import brandMark from "@/assets/veyra-mark.svg";
+import type {
+  AudioRuntimeBridgeEvent,
+  AudioTranscriptionBridgeState,
+} from "../../../../desktop/ipc/audio-runtime.ipc";
+import type { ScreenCaptureEvent } from "../../../../desktop/ipc/capture.ipc";
+
+import {
+  appendTranscriptEntry,
+  formatScreenContext,
+  hydrateConversationContext,
+  type OverlayTranscriptEntry,
+} from "./overlayModel";
 
 interface RuntimeGuidance {
   readonly questionText?: string;
@@ -75,7 +90,17 @@ export function CopilotOverlay() {
   const [overlayWidth, setOverlayWidth] = useState(420);
   const [error, setError] = useState<string>();
   const [micActive, setMicActive] = useState(false);
-  const [screenActive, setScreenActive] = useState(false);
+  const [micPaused, setMicPaused] = useState(false);
+  const [micProvider, setMicProvider] = useState<string>();
+  const [micSimulated, setMicSimulated] = useState(false);
+  const [screenState, setScreenState] = useState<
+    "idle" | "capturing" | "paused" | "error"
+  >("idle");
+  const [captureSessionId, setCaptureSessionId] = useState<string>();
+  const [captureBusy, setCaptureBusy] = useState<"mic" | "screen">();
+  const [loading, setLoading] = useState(true);
+  const [transcript, setTranscript] = useState<OverlayTranscriptEntry[]>([]);
+  const [screenContext, setScreenContext] = useState<string>();
   const requestId = useRef(0);
 
   const loadSession = useCallback(async (activeSessionId: string) => {
@@ -94,7 +119,30 @@ export function CopilotOverlay() {
     const state = result.data as RuntimeState;
     setSessionStatus(state.status ?? "unknown");
     setGuidance(state.lastGuidance);
+
+    // Restore recent finalized turns when the overlay opens mid-interview.
+    // Live transcript events remain authoritative once they arrive.
+    const hydrated = hydrateConversationContext(state);
+    if (hydrated.length > 0) {
+      setTranscript((current) => (current.length > 0 ? current : hydrated));
+    }
   }, []);
+
+  const applyAudioBridgeState = useCallback(
+    (bridgeState: AudioTranscriptionBridgeState | null | undefined) => {
+      if (!bridgeState) return;
+      const capturing = Boolean(bridgeState.isRunning && bridgeState.isCapturing);
+      setMicActive(capturing);
+      setMicPaused(capturing && bridgeState.isPaused);
+      setMicProvider(
+        typeof bridgeState.provider === "string" && bridgeState.provider.trim()
+          ? bridgeState.provider
+          : undefined,
+      );
+      setMicSimulated(bridgeState.providerType === "mock");
+    },
+    [],
+  );
 
   useEffect(() => {
     const previousBodyBackground = document.body.style.backgroundColor;
@@ -172,6 +220,8 @@ export function CopilotOverlay() {
           );
           setSessionStatus("unavailable");
         }
+      } finally {
+        if (active) setLoading(false);
       }
     };
 
@@ -187,46 +237,101 @@ export function CopilotOverlay() {
     };
   }, [loadSession]);
 
+  // Rehydrate an already-running microphone bridge when the overlay opens
+  // after capture was started in the main workspace.
+  useEffect(() => {
+    if (!sessionId) return;
+    let active = true;
+    const readState = window.veyra?.audioRuntime?.liveSessionState;
+    if (typeof readState !== "function") return;
+    void readState({ sessionId })
+      .then((result) => {
+        if (!active || !result.success || !result.data) return;
+        applyAudioBridgeState(result.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [sessionId, applyAudioBridgeState]);
+
   // Live updates from capture started in the main workspace. Raw audio/frames
   // never reach this window: only transcript text and grounded guidance.
   useEffect(() => {
     if (!sessionId) return;
     let active = true;
-    const unsubAudio = window.veyra?.audioRuntime?.onEvent((event) => {
+    const handleAudioEvent = (event: AudioRuntimeBridgeEvent) => {
       if (!active || event.sessionId !== sessionId) return;
       if (event.type === "transcript") {
+        const segment = event.segment;
+        if (segment && typeof segment.text === "string" && segment.text.trim()) {
+          setTranscript((current) =>
+            appendTranscriptEntry(current, {
+              id: segment.id,
+              text: segment.text,
+              speakerId: segment.speakerId,
+              at: segment.endedAt ?? segment.startedAt ?? Date.now(),
+              source: "audio",
+            }),
+          );
+        }
         if (event.result) {
           setGuidance(event.result as RuntimeGuidance);
+          setError(undefined);
         } else {
           void loadSession(sessionId).catch(() => undefined);
         }
       } else if (event.type === "state") {
-        const capturing = Boolean(event.state?.isCapturing && event.state?.isRunning);
-        setMicActive(capturing && !event.state?.isPaused);
+        applyAudioBridgeState(event.state);
       } else if (event.type === "error") {
         setError(event.message);
-        setMicActive(false);
       }
-    });
-    const unsubCapture = window.veyra?.capture?.onEvent((event) => {
+    };
+    const handleCaptureEvent = (event: ScreenCaptureEvent) => {
       if (!active || event.runtimeSessionId !== sessionId) return;
-      if (event.type === "state") {
-        setScreenActive(event.state === "capturing" || event.state === "paused");
+      if (typeof event.sessionId === "string" && event.sessionId) {
+        setCaptureSessionId(event.sessionId);
+      }
+      if (event.type === "state" && event.state) {
+        if (event.state === "capturing") {
+          setScreenState("capturing");
+        } else if (event.state === "paused") {
+          setScreenState("paused");
+        } else if (event.state === "stopped") {
+          setScreenState("idle");
+          setCaptureSessionId(undefined);
+          setScreenContext(undefined);
+        } else if (event.state === "error") {
+          setScreenState("error");
+        } else {
+          setScreenState("idle");
+        }
+      } else if (event.type === "frame") {
+        setScreenState((current) => (current === "idle" ? "capturing" : current));
       } else if (event.type === "ocr") {
+        if (event.ocr?.text) {
+          const snippet = formatScreenContext(event.ocr.text);
+          if (snippet) setScreenContext(snippet);
+        }
         if (event.result) {
           setGuidance(event.result as RuntimeGuidance);
+          setError(undefined);
         }
       } else if (event.type === "error") {
         setError(event.message ?? "Screen context reported an error.");
-        if (event.state === "error") setScreenActive(false);
+        if (event.state === "error" || !event.state) {
+          setScreenState("error");
+        }
       }
-    });
+    };
+    const unsubAudio = window.veyra?.audioRuntime?.onEvent(handleAudioEvent);
+    const unsubCapture = window.veyra?.capture?.onEvent(handleCaptureEvent);
     return () => {
       active = false;
       unsubAudio?.();
       unsubCapture?.();
     };
-  }, [sessionId, loadSession]);
+  }, [sessionId, loadSession, applyAudioBridgeState]);
 
   const processQuestion = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -287,10 +392,124 @@ export function CopilotOverlay() {
     }
   };
 
+  const toggleMicrophonePause = async () => {
+    if (!sessionId || captureBusy) return;
+    setCaptureBusy("mic");
+    setError(undefined);
+    try {
+      const operation = micPaused
+        ? window.veyra.audioRuntime.resumeLiveSession
+        : window.veyra.audioRuntime.pauseLiveSession;
+      const result = await operation({ sessionId });
+      if (!result.success) {
+        throw new Error(
+          result.error?.message ?? "Could not update microphone capture.",
+        );
+      }
+      if (result.data) applyAudioBridgeState(result.data);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not update microphone capture.",
+      );
+    } finally {
+      setCaptureBusy(undefined);
+    }
+  };
+
+  const stopMicrophoneCapture = async () => {
+    if (!sessionId || captureBusy) return;
+    setCaptureBusy("mic");
+    setError(undefined);
+    try {
+      const result = await window.veyra.audioRuntime.stopLiveSession({
+        sessionId,
+      });
+      if (!result.success) {
+        throw new Error(
+          result.error?.message ?? "Could not stop microphone capture.",
+        );
+      }
+      setMicActive(false);
+      setMicPaused(false);
+      setMicProvider(undefined);
+      setMicSimulated(false);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not stop microphone capture.",
+      );
+    } finally {
+      setCaptureBusy(undefined);
+    }
+  };
+
+  const toggleScreenPause = async () => {
+    if (!captureSessionId || captureBusy) return;
+    setCaptureBusy("screen");
+    setError(undefined);
+    try {
+      const operation =
+        screenState === "paused"
+          ? window.veyra.capture.resume
+          : window.veyra.capture.pause;
+      const result = await operation({ sessionId: captureSessionId });
+      if (!result.success) {
+        throw new Error(
+          result.error?.message ?? "Could not update screen context.",
+        );
+      }
+      const session = result.data?.session;
+      if (session) {
+        setScreenState(
+          session.paused ? "paused" : session.active ? "capturing" : "idle",
+        );
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not update screen context.",
+      );
+    } finally {
+      setCaptureBusy(undefined);
+    }
+  };
+
+  const stopScreenCapture = async () => {
+    if (!captureSessionId || captureBusy) return;
+    setCaptureBusy("screen");
+    setError(undefined);
+    try {
+      const result = await window.veyra.capture.stop({
+        sessionId: captureSessionId,
+      });
+      if (!result.success) {
+        throw new Error(
+          result.error?.message ?? "Could not stop screen context.",
+        );
+      }
+      setScreenState("idle");
+      setCaptureSessionId(undefined);
+      setScreenContext(undefined);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not stop screen context.",
+      );
+    } finally {
+      setCaptureBusy(undefined);
+    }
+  };
+
   const toggleSession = async () => {
     if (!sessionId) {
       return;
     }
+    setError(undefined);
     try {
       const operation =
         sessionStatus === "paused"
@@ -300,10 +519,19 @@ export function CopilotOverlay() {
       if (!result.success) {
         throw new Error(result.error?.message ?? "Could not update session.");
       }
-      setSessionStatus(
+      const nextStatus =
         result.data?.status ??
-          (sessionStatus === "paused" ? "active" : "paused"),
-      );
+        (sessionStatus === "paused" ? "active" : "paused");
+      setSessionStatus(nextStatus);
+      if (nextStatus === "paused") {
+        if (micCapturing) await toggleMicrophonePause();
+        if (screenCapturing && captureSessionId) await toggleScreenPause();
+      } else if (nextStatus === "active") {
+        if (micPaused) await toggleMicrophonePause();
+        if (screenState === "paused" && captureSessionId) {
+          await toggleScreenPause();
+        }
+      }
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not update session.",
@@ -317,6 +545,8 @@ export function CopilotOverlay() {
       return;
     }
     try {
+      if (micActive) await stopMicrophoneCapture();
+      if (captureSessionId && screenVisible) await stopScreenCapture();
       const result = await window.veyra.runtime.completeSession({ sessionId });
       if (!result.success) {
         throw new Error(result.error?.message ?? "Could not stop the session.");
@@ -375,6 +605,26 @@ export function CopilotOverlay() {
     await resizeOverlay(expanded ? 380 : 520, expanded ? 360 : 520);
   };
 
+  const micCapturing = micActive && !micPaused;
+  const screenCapturing = screenState === "capturing";
+  const screenVisible =
+    screenState === "capturing" || screenState === "paused";
+  const anyCaptureLive = micCapturing || screenCapturing;
+  const anyCaptureActive = micActive || screenVisible;
+  const captureSummary = anyCaptureActive
+    ? anyCaptureLive
+      ? micCapturing && screenCapturing
+        ? "Mic + screen"
+        : micCapturing
+          ? "Mic live"
+          : "Screen live"
+      : micActive && screenVisible
+        ? "Capture paused"
+        : micActive
+          ? "Mic paused"
+          : "Screen paused"
+    : "Capture off";
+
   return (
     <main
       className="flex h-screen min-h-0 flex-col overflow-hidden rounded-[18px] border border-white/80 p-3 text-[#0F1B3D] shadow-[0_12px_40px_rgba(15,27,61,0.20)] backdrop-blur-[24px] sm:p-3"
@@ -400,26 +650,29 @@ export function CopilotOverlay() {
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         >
           <span
-            className="inline-flex h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium text-[#6B7694]"
-            title="Audio capture is controlled from the main VEYRA workspace."
+            role="status"
+            className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold ${
+              anyCaptureLive
+                ? "border-[#B9E4D0] bg-[#E6F5EE] text-[#1F8A5B]"
+                : anyCaptureActive
+                  ? "border-[#F0D89E] bg-[#FFF4DC] text-[#805100]"
+                  : "border-[#E4E7F0] bg-white/80 font-medium text-[#6B7694]"
+            }`}
+            title="Live capture can be started in the main VEYRA workspace and controlled here while active."
           >
-            <Mic className="h-3 w-3" />
-            In-app
+            {anyCaptureActive ? (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  anyCaptureLive
+                    ? "animate-pulse bg-[#1F8A5B]"
+                    : "bg-[#B77900]"
+                }`}
+              />
+            ) : (
+              <MicOff className="h-3 w-3" />
+            )}
+            {captureSummary}
           </span>
-          {(micActive || screenActive) && (
-            <span
-              role="status"
-              className="inline-flex h-6 items-center gap-1 rounded-full border border-[#B9E4D0] bg-[#E6F5EE] px-2 text-[10px] font-semibold text-[#1F8A5B]"
-              title="Live updates from capture started in the main workspace"
-            >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#1F8A5B]" />
-              {screenActive && micActive
-                ? "Mic + screen"
-                : screenActive
-                  ? "Screen live"
-                  : "Mic live"}
-            </span>
-          )}
           <span
             className="hidden h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/80 px-2 text-[10px] font-medium capitalize text-[#6B7694] min-[380px]:inline-flex"
             aria-label={`Session ${sessionStatus}`}
@@ -473,37 +726,282 @@ export function CopilotOverlay() {
         className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto py-1"
         aria-live="polite"
       >
-        <div className="flex shrink-0 items-start gap-2 rounded-xl border border-[#D6CBFF] bg-[#F5F2FF]/90 px-3 py-2.5">
-          <AudioLines className="mt-0.5 h-4 w-4 shrink-0 text-[#5638C4]" />
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#0F1B3D]">
-              Type a question when you need help
-            </p>
-            <p className="mt-0.5 text-[10px] leading-4 text-[#3B4766]">
-              {micActive || screenActive
-                ? "Live transcript and screen context from the main workspace update this panel automatically, with grounded guidance."
-                : "Type a question below, or start microphone or screen context in the main workspace to receive live grounded updates here."}
-            </p>
-            <button
-              type="button"
-              onClick={() => void importCopiedSelection()}
-              disabled={busy || sessionStatus !== "active"}
-              className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-full border border-[#D6CBFF] bg-white/85 px-2.5 text-[10px] font-medium text-[#5638C4] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0] disabled:opacity-50"
-              title="After highlighting text in another app and copying it, import it here as the question."
-            >
-              <ClipboardPaste className="h-3 w-3" />
-              Use highlighted text
-            </button>
+        {loading ? (
+          <div
+            role="status"
+            className="flex shrink-0 items-center gap-2 rounded-xl border border-[#D6CBFF] bg-[#F5F2FF]/90 px-3 py-2.5 text-xs text-[#3B4766]"
+          >
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#D6CBFF] border-t-[#5638C4]" />
+            Loading live session…
           </div>
-        </div>
+        ) : sessionStatus === "unavailable" ? (
+          <div className="shrink-0 rounded-xl border border-[#F2C8C8] bg-[#FDECEC]/80 px-3 py-2.5">
+            <p className="text-xs font-semibold text-[#8E2929]">
+              Live copilot unavailable
+            </p>
+            <p className="mt-0.5 text-[10px] leading-4 text-[#8E2929]">
+              Open the main VEYRA workspace and start a live session, then
+              reopen the overlay.
+            </p>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-start gap-2 rounded-xl border border-[#D6CBFF] bg-[#F5F2FF]/90 px-3 py-2.5">
+            <AudioLines className="mt-0.5 h-4 w-4 shrink-0 text-[#5638C4]" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#0F1B3D]">
+                Type a question when you need help
+              </p>
+              <p className="mt-0.5 text-[10px] leading-4 text-[#3B4766]">
+                {anyCaptureActive
+                  ? "Live transcript and screen context from the main workspace update this panel automatically, with grounded guidance."
+                  : "Type a question below, or start microphone or screen context in the main workspace to receive live grounded updates here."}
+              </p>
+              <button
+                type="button"
+                onClick={() => void importCopiedSelection()}
+                disabled={busy || sessionStatus !== "active"}
+                className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-full border border-[#D6CBFF] bg-white/85 px-2.5 text-[10px] font-medium text-[#5638C4] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0] disabled:opacity-50"
+                title="After highlighting text in another app and copying it, import it here as the question."
+              >
+                <ClipboardPaste className="h-3 w-3" />
+                Use highlighted text
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
-          <p
+          <div
             role="alert"
-            className="shrink-0 rounded-lg border border-[#F2C8C8] bg-[#FDECEC] px-3 py-2 text-xs text-[#8E2929]"
+            className="flex shrink-0 items-start justify-between gap-2 rounded-lg border border-[#F2C8C8] bg-[#FDECEC] px-3 py-2 text-xs text-[#8E2929]"
           >
-            {error}
-          </p>
+            <p className="min-w-0 break-words">{error}</p>
+            <button
+              type="button"
+              onClick={() => setError(undefined)}
+              aria-label="Dismiss error"
+              title="Dismiss error"
+              className="shrink-0 rounded p-0.5 hover:bg-[#F7D6D6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C23B3B]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
+        {!loading && sessionId && sessionStatus !== "unavailable" && (
+          <div className="shrink-0 rounded-xl border border-[#E4E7F0] bg-white/80 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6B7694]">
+                Live capture
+              </p>
+              <span className="text-[9px] text-[#6B7694]">
+                Stay in control from here
+              </span>
+            </div>
+            <div className="mt-1.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+                  {micActive ? (
+                    <Mic className="h-3 w-3 shrink-0 text-[#1F8A5B]" />
+                  ) : (
+                    <MicOff className="h-3 w-3 shrink-0 text-[#6B7694]" />
+                  )}
+                  <span className="font-medium text-[#0F1B3D]">Microphone</span>
+                  <span
+                    className={`text-[10px] font-medium ${
+                      micCapturing
+                        ? "text-[#1F8A5B]"
+                        : micActive
+                          ? "text-[#805100]"
+                          : "text-[#6B7694]"
+                    }`}
+                  >
+                    {micCapturing ? "Live" : micActive ? "Paused" : "Off"}
+                  </span>
+                  {micActive && micProvider && (
+                    <span className="min-w-0 truncate text-[10px] text-[#6B7694]">
+                      {micProvider}
+                      {micSimulated ? " (simulated)" : ""}
+                    </span>
+                  )}
+                </div>
+                {micActive ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleMicrophonePause()}
+                      disabled={captureBusy !== undefined}
+                      aria-label={
+                        micPaused
+                          ? "Resume microphone capture"
+                          : "Pause microphone capture"
+                      }
+                      title={
+                        micPaused
+                          ? "Resume microphone capture"
+                          : "Pause microphone capture"
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/85 px-2 text-[10px] font-medium text-[#3B4766] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0] disabled:opacity-50"
+                    >
+                      {micPaused ? (
+                        <Play className="h-2.5 w-2.5" />
+                      ) : (
+                        <Pause className="h-2.5 w-2.5" />
+                      )}
+                      {micPaused ? "Resume" : "Pause"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void stopMicrophoneCapture()}
+                      disabled={captureBusy !== undefined}
+                      aria-label="Stop microphone capture"
+                      title="Stop microphone capture"
+                      className="grid h-6 w-6 place-items-center rounded-full border border-[#E4E7F0] bg-white/85 text-[#C23B3B] transition hover:bg-[#FDECEC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C23B3B] disabled:opacity-50"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    </button>
+                  </div>
+                ) : (
+                  <span className="shrink-0 text-[10px] text-[#6B7694]">
+                    Start in main workspace
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+                  {screenVisible ? (
+                    <Monitor className="h-3 w-3 shrink-0 text-[#1F8A5B]" />
+                  ) : (
+                    <MonitorOff className="h-3 w-3 shrink-0 text-[#6B7694]" />
+                  )}
+                  <span className="font-medium text-[#0F1B3D]">
+                    Screen context
+                  </span>
+                  <span
+                    className={`text-[10px] font-medium ${
+                      screenCapturing
+                        ? "text-[#1F8A5B]"
+                        : screenState === "paused"
+                          ? "text-[#805100]"
+                          : screenState === "error"
+                            ? "text-[#C23B3B]"
+                            : "text-[#6B7694]"
+                    }`}
+                  >
+                    {screenCapturing
+                      ? "Live"
+                      : screenState === "paused"
+                        ? "Paused"
+                        : screenState === "error"
+                          ? "Error"
+                          : "Off"}
+                  </span>
+                  {screenCapturing && !screenContext && (
+                    <span className="text-[10px] text-[#6B7694]">
+                      Waiting for readable text…
+                    </span>
+                  )}
+                </div>
+                {captureSessionId && screenVisible ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleScreenPause()}
+                      disabled={captureBusy !== undefined}
+                      aria-label={
+                        screenState === "paused"
+                          ? "Resume screen context"
+                          : "Pause screen context"
+                      }
+                      title={
+                        screenState === "paused"
+                          ? "Resume screen context"
+                          : "Pause screen context"
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded-full border border-[#E4E7F0] bg-white/85 px-2 text-[10px] font-medium text-[#3B4766] transition hover:bg-[#F5F2FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B4FE0] disabled:opacity-50"
+                    >
+                      {screenState === "paused" ? (
+                        <Play className="h-2.5 w-2.5" />
+                      ) : (
+                        <Pause className="h-2.5 w-2.5" />
+                      )}
+                      {screenState === "paused" ? "Resume" : "Pause"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void stopScreenCapture()}
+                      disabled={captureBusy !== undefined}
+                      aria-label="Stop screen context"
+                      title="Stop screen context"
+                      className="grid h-6 w-6 place-items-center rounded-full border border-[#E4E7F0] bg-white/85 text-[#C23B3B] transition hover:bg-[#FDECEC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C23B3B] disabled:opacity-50"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    </button>
+                  </div>
+                ) : (
+                  <span className="shrink-0 text-[10px] text-[#6B7694]">
+                    {screenState === "error"
+                      ? "Check main workspace"
+                      : "Start in main workspace"}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!loading && sessionStatus !== "unavailable" && (
+          <div className="shrink-0 rounded-xl border border-[#E4E7F0] bg-white/80 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6B7694]">
+                Live transcript
+              </p>
+              <span className="text-[9px] text-[#6B7694]">
+                {transcript.length > 0
+                  ? `${transcript.length} segment${transcript.length === 1 ? "" : "s"}`
+                  : "Waiting"}
+              </span>
+            </div>
+            {transcript.length > 0 ? (
+              <ul className="mt-1.5 space-y-1.5">
+                {transcript
+                  .slice(-(expanded ? 8 : 4))
+                  .map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="text-[11px] leading-4 text-[#3B4766]"
+                    >
+                      {entry.speakerLabel && (
+                        <span className="mr-1 rounded-full border border-[#E4E7F0] bg-[#F7F8FC] px-1.5 py-0.5 text-[9px] font-semibold text-[#3B4766]">
+                          {entry.speakerLabel}
+                        </span>
+                      )}
+                      {entry.text}
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="mt-1.5 text-[10px] leading-4 text-[#6B7694]">
+                No transcript yet.{" "}
+                {micActive
+                  ? "Listening for speech…"
+                  : "Start the microphone in the main workspace to capture speech."}{" "}
+                Speaker labels appear only when the transcription provider
+                identifies distinct speakers.
+              </p>
+            )}
+          </div>
+        )}
+
+        {!loading && screenContext && (
+          <div className="shrink-0 rounded-xl border border-[#E4E7F0] bg-white/80 p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6B7694]">
+              Screen text · local OCR
+            </p>
+            <p className="mt-1 break-words text-[11px] leading-4 text-[#3B4766]">
+              {screenContext}
+            </p>
+          </div>
         )}
 
         {guidance && (
@@ -511,8 +1009,13 @@ export function CopilotOverlay() {
             aria-live="polite"
             className="shrink-0 space-y-2 rounded-xl border border-[#E4E7F0] bg-white/85 p-3 text-xs text-[#3B4766]"
           >
-            <div className="text-sm font-semibold text-[#0F1B3D]">
-              {guidance.questionText}
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6B7694]">
+                Current question
+              </p>
+              <div className="mt-0.5 text-sm font-semibold text-[#0F1B3D]">
+                {guidance.questionText}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-[#6B7694]">
               <span>

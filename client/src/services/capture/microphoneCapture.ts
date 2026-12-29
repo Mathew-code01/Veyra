@@ -593,6 +593,47 @@ export class MicrophoneCapture {
     }
   }
 
+  /**
+   * Synchronizes local capture state with bridge lifecycle changes initiated
+   * from another window (for example pausing or stopping the microphone from
+   * the floating overlay). Does not call back into main, avoiding IPC loops.
+   */
+  public async applyRemoteState(state: {
+    readonly isRunning: boolean;
+    readonly isPaused: boolean;
+  }): Promise<void> {
+    if (!state.isRunning) {
+      if (this._state === "listening" || this._state === "paused") {
+        this.setState("stopping");
+        await this.teardown(false);
+        this.setState("stopped");
+      }
+      return;
+    }
+    if (state.isPaused) {
+      if (this._state !== "listening") return;
+      if (this.audioContext && typeof this.audioContext.suspend === "function") {
+        try {
+          await this.audioContext.suspend();
+        } catch {
+          // Main has already paused ingestion; suspension is best-effort.
+        }
+      }
+      if (this._state === "listening") this.setState("paused");
+      return;
+    }
+    if (this._state === "paused") {
+      if (this.audioContext && typeof this.audioContext.resume === "function") {
+        try {
+          await this.audioContext.resume();
+        } catch {
+          // Main-side resume still allows an honest retry.
+        }
+      }
+      if (this._state === "paused") this.setState("listening");
+    }
+  }
+
   public async stop(): Promise<void> {
     if (this._state === "idle" || this._state === "stopped" || this._state === "stopping") {
       return;

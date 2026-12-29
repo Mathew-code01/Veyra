@@ -287,7 +287,13 @@ export function LiveInterview() {
         if (event.state?.provider) {
           setTranscriptionProvider(event.state.provider);
         }
-        if (event.state?.isPaused) {
+        const activeCapture = captureRef.current;
+        if (activeCapture && event.state) {
+          void activeCapture.applyRemoteState({
+            isRunning: event.state.isRunning,
+            isPaused: event.state.isPaused,
+          });
+        } else if (event.state?.isPaused) {
           setMicState((current) =>
             current === "listening" ? "paused" : current,
           );
