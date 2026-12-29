@@ -2,7 +2,7 @@
 
 ## Current status
 
-The last stable code version is `0.5.7`. The current Early Access prerelease is `0.5.8-beta.2`, published on 2026-12-14 from commit `da7186d` as a GitHub prerelease; it is not marked stable or latest. It carries 24 public assets: Windows NSIS and portable packages, macOS x64/arm64 DMG and ZIP, Linux AppImage, DEB, RPM, and tar.gz, SHA-256 checksums, `beta*.yml` updater metadata, and a published `release-manifest.json`. These packages are unsigned previews. `0.5.8-beta.1` (2026-12-11) remains published for reference, but its Windows package is broken: it contained no renderer, resolved the renderer path one directory too shallow, used a history router that cannot match a `file://` URL, and aborted startup when the platform endpoint was unconfigured. Do not direct Windows users to beta.1. The website offers the current prerelease as a clearly labelled preview without replacing the stable channel; the stable channel correctly reports no release because `0.5.7` has no public Release.
+The last stable code version is `0.5.7`. The current published Early Access prerelease is `0.5.8-beta.2`, published on 2026-12-14 from commit `da7186d` as a GitHub prerelease; it is not marked stable or latest. It carries 24 public assets: Windows NSIS and portable packages, macOS x64/arm64 DMG and ZIP, Linux AppImage, DEB, RPM, and tar.gz, SHA-256 checksums, `beta*.yml` updater metadata, and a published `release-manifest.json`. These packages are unsigned previews. `0.5.8-beta.1` (2026-12-11) remains published for reference, but its Windows package is broken: it contained no renderer, resolved the renderer path one directory too shallow, used a history router that cannot match a `file://` URL, and aborted startup when the platform endpoint was unconfigured. Do not direct Windows users to beta.1. The website offers the current prerelease as a clearly labelled preview without replacing the stable channel; the stable channel correctly reports no release because `0.5.7` has no public Release. `0.5.8-beta.3` is prepared on `main` as the next Early Access prerelease; it is not published until its matching `v0.5.8-beta.3` tag workflow passes and the release is explicitly approved. `0.5.8-beta.2` defaulted to the Stable channel, so Beta.2 installations only discover `0.5.8-beta.3` when the Beta channel was selected in Settings. `0.5.8-beta.3` defaults prerelease builds to the Beta channel when no channel has been saved and still respects an explicit Stable choice.
 
 ## Supported build targets
 
@@ -36,7 +36,7 @@ GitHub Releases is not unlimited or a guaranteed CDN. Retain a reasonable number
 4. Push a new matching tag, for example `git tag v0.5.8-beta.1` and `git push origin v0.5.8-beta.1`. Never reuse a tag or overwrite an existing Release. A tag pointing outside `main` is rejected.
 5. The workflow creates a draft, verifies every asset and updater file against the manifest, then publishes the verified Early Access prerelease automatically. A failed workflow may leave a draft; review and repair it deliberately, never assume it was published.
 
-Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings; `electron-updater` uses its beta channel while retaining downgrade protection. Electron Builder's GitHub provider always writes `latest*.yml`, so the Early Access staging job renames those files before manifest validation and upload.
+Beta metadata is named `beta.yml`, `beta-mac.yml`, and `beta-linux.yml` and is uploaded with the release. Stable users exclude prereleases. Beta users opt in from Settings, and `0.5.8-beta.3` prerelease builds default to Beta when no channel has been saved while still honoring an explicit Stable selection; `electron-updater` uses its beta channel while retaining downgrade protection. Electron Builder's GitHub provider always writes `latest*.yml`, so the Early Access staging job renames those files before manifest validation and upload.
 
 ## Publish a stable release
 
@@ -81,7 +81,7 @@ For each package, install on the named operating system, record the application 
 - **Signature or notarization failure:** Do not publish stable. Check the Actions signing report and certificate secrets.
 - **Windows app starts with no window:** Fixed in `0.5.8-beta.2`. The packaged build must contain `client/dist`, resolve it from `app.getAppPath()`, use hash routing under `file://`, and ship a platform API URL. A build that fails these now shows an error dialog instead of exiting silently; `scripts/verify-build-outputs.js` checks the packaged inputs before `electron-builder` runs.
 - **Portable Windows or Linux DEB/RPM:** Use the manual release/package-manager update path.
-- **No update available on beta:** Confirm the app is on Beta Channel and the release tag uses `-beta.N`.
+- **No update available on beta:** Confirm the app is on Beta Channel and the release tag uses `-beta.N`. `0.5.8-beta.2` defaulted to Stable; select Beta in Settings on that version to discover `0.5.8-beta.3`.
 - **API unavailable or rate-limited:** The website falls back to GitHub Releases; check the Actions summary, GitHub status and public asset URLs.
 
 ## Future providers
