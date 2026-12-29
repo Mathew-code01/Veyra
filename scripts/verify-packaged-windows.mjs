@@ -177,7 +177,7 @@ try {
 
   const ok =
     /^\d+\.\d+\.\d+/.test(summary.version) &&
-    summary.version === "0.5.8-beta.2" &&
+    summary.version === "0.5.8-beta.3" &&
     summary.rootChildren > 0 &&
     summary.bodyLength > 20 &&
     summary.diagnosticsOutcome === "ready" &&

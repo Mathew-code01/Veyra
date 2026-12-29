@@ -95,7 +95,7 @@ test("desktop app reaches a non-blank workspace without leaving a splash behind"
       (window as unknown as { veyra: { app: { getVersion(): Promise<string> } } }).veyra.app.getVersion(),
     );
     expect(version).toMatch(/^\d+\.\d+\.\d+/);
-    expect(version).toBe("0.5.8-beta.2");
+    expect(version).toBe("0.5.8-beta.3");
 
     const bodyText = (await page.locator("body").innerText()).trim();
     expect(bodyText.length).toBeGreaterThan(20);

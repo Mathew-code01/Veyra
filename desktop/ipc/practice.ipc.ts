@@ -233,6 +233,19 @@ export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => 
     }
   };
 
+  const deleteHandler = async (event: IpcMainInvokeEvent, rawInput: unknown): Promise<Result<{ readonly sessionId: string }>> => {
+    try {
+      const input = assertRequestObject(rawInput);
+      const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
+      if (!sessionId) return { success: false, error: new Error("Session ID is required.") };
+      await requireOwnedSession(event, sessionId);
+      await practiceEngine.deleteSession(sessionId);
+      return { success: true, data: { sessionId } };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error : new Error("Failed to delete practice session.") };
+    }
+  };
+
   ipcMain.handle(IPC_CHANNELS.PRACTICE_CREATE_SESSION, createHandler);
   ipcMain.handle(IPC_CHANNELS.PRACTICE_GET_SESSION, getHandler);
   ipcMain.handle(IPC_CHANNELS.PRACTICE_LIST_SESSIONS, listHandler);
@@ -242,6 +255,7 @@ export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => 
   ipcMain.handle(IPC_CHANNELS.PRACTICE_RESUME_SESSION, resumeHandler);
   ipcMain.handle(IPC_CHANNELS.PRACTICE_COMPLETE_SESSION, completeHandler);
   ipcMain.handle(IPC_CHANNELS.PRACTICE_GET_REPORT, reportHandler);
+  ipcMain.handle(IPC_CHANNELS.PRACTICE_DELETE_SESSION, deleteHandler);
 
   return () => {
     ipcMain.removeHandler(IPC_CHANNELS.PRACTICE_CREATE_SESSION);
@@ -253,5 +267,6 @@ export function registerPracticeIpc(options: RegisterPracticeIpcOptions): () => 
     ipcMain.removeHandler(IPC_CHANNELS.PRACTICE_RESUME_SESSION);
     ipcMain.removeHandler(IPC_CHANNELS.PRACTICE_COMPLETE_SESSION);
     ipcMain.removeHandler(IPC_CHANNELS.PRACTICE_GET_REPORT);
+    ipcMain.removeHandler(IPC_CHANNELS.PRACTICE_DELETE_SESSION);
   };
 }

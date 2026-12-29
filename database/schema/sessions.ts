@@ -39,6 +39,7 @@ export interface SessionSettings {
   interviewMode?: "practice" | "live";
   candidateId?: string;
   cancellationReason?: string;
+  notes?: string;
   runtimeGuidance?: any;
   /** Session recovery state (Phase 19, additive). */
   runtimeState?: {

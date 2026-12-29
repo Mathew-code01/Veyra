@@ -338,6 +338,12 @@ export class PracticeSessionEngine {
     return Promise.all(sessions.map((s) => this.mapSessionState(s.id)));
   }
 
+  public async deleteSession(sessionId: string): Promise<void> {
+    const session = this.sessionRepo.getById(sessionId);
+    if (!session) throw new Error(`Session ${sessionId} not found.`);
+    this.sessionRepo.deleteForProfile(sessionId, session.profileId);
+  }
+
   // --------------------------------------------------------------------------
   // PRIVATE HELPERS
   // --------------------------------------------------------------------------

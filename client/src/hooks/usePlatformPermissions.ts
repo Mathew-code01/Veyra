@@ -245,7 +245,7 @@ export function usePlatformPermissions() {
     } finally {
       setBusy(false);
     }
-  }, [os]);
+  }, []);
 
   const requestPermission = useCallback(async (category: PermissionCategory) => {
     setBusy(true);
