@@ -166,11 +166,6 @@ export class WindowsWinRtOcrAdapter implements OCRAdapter {
   }
 
   public async recognize(request: OCRRequest): Promise<OCRResult> {
-    if (!isWindowsWinRtOcrSupported()) {
-      throw new Error(
-        "Local screen text recognition (Windows OCR) is only available on Windows.",
-      );
-    }
     if (!(request.image instanceof Uint8Array) || request.image.byteLength === 0) {
       throw new Error("OCR image is required.");
     }
@@ -181,6 +176,11 @@ export class WindowsWinRtOcrAdapter implements OCRAdapter {
       const abortError = new Error("OCR cancelled.");
       abortError.name = "AbortError";
       throw abortError;
+    }
+    if (!isWindowsWinRtOcrSupported()) {
+      throw new Error(
+        "Local screen text recognition (Windows OCR) is only available on Windows.",
+      );
     }
 
     const startedAt = Date.now();
