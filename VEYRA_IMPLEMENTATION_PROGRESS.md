@@ -439,8 +439,36 @@ untouched.
   — PASS. No real provider, packaged application, or live interview was used.
 - No Website or Platform dependency; no push, merge, release, or deployment.
 
-The next useful Desktop increment is continuity across adjacent interview
-questions and answers, with a bounded context window that avoids mixing
-unrelated candidate evidence. Semantic paraphrase retrieval remains a
-limitation. Original Download-page refinement files are still **BLOCKED —
+The next useful Desktop increment, bounded continuity across adjacent
+interview questions and answers, is documented below. Semantic paraphrase
+retrieval remains a limitation. Original Download-page refinement files are
+still **BLOCKED — awaiting user upload**.
+
+## Desktop continuation — bounded answer continuity (2027-01-01)
+
+This update supersedes the preceding Desktop branch snapshot. Desktop is on
+`feat/desktop-premium-experience` at
+`9fcb3e0c843d6f94df1620644e2506fbbd0232fd`, nine commits ahead of its
+upstream. Existing unrelated modified and untracked Desktop work remains
+untouched. Website and Platform were not changed in this increment.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Desktop commit `6aeb79b` supplies at most the last two completed Q/A pairs
+  from the same persisted session to AI guidance. The current/unanswered
+  question is excluded; question and answer text are capped at 280 and 700
+  characters respectively. History is loaded only when AI generation is
+  enabled and an AI manager is configured.
+- Previous answers are labelled as candidate self-reports, not verified
+  evidence. The focused test verifies recent-pair selection, exclusion of
+  older answers, session isolation, and text truncation.
+- The targeted continuity test — PASS (1 test); `npm run typecheck` —
+  PASS; changed-file ESLint — PASS; `git diff --check` — PASS. No real
+  provider, packaged interview, or live application was used.
+- Desktop documentation is in commit `9fcb3e0`. No Website or Platform
+  dependency, push, merge, release, or deployment.
+
+Next, inspect whether the session's persisted target role and interview type
+reach AI generation; add them only where the current session contract
+supports them. Original Download-page refinement files remain **BLOCKED —
 awaiting user upload**.
