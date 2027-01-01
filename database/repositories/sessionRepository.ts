@@ -56,4 +56,15 @@ export class SessionRepository {
       .orderBy(desc(sessions.updatedAt))
       .all();
   }
+
+  pauseActiveSessions(): typeof sessions.$inferSelect[] {
+    return this.db.update(sessions)
+      .set({
+        status: "paused",
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(sessions.status, "active"))
+      .returning()
+      .all();
+  }
 }

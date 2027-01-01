@@ -106,7 +106,7 @@ function assertRequestObject(value: unknown): Record<string, unknown> {
 
 export function registerAudioIpc(
   options: RegisterAudioIpcOptions,
-): () => void {
+): () => Promise<void> {
   const { ipcMain } = options;
 
   const sessions = new Map<string, AudioSessionHandle>();
@@ -564,15 +564,8 @@ export function registerAudioIpc(
   // CLEANUP
   // ==========================================================================
 
-  return () => {
-    for (const handle of sessions.values()) {
-      try {
-        handle.capture.dispose();
-      } catch {
-        // Best-effort cleanup.
-      }
-    }
-
+  return async () => {
+    const handles = [...sessions.values()];
     sessions.clear();
 
     ipcMain.removeHandler(IPC_CHANNELS.AUDIO_DEVICES_LIST);
@@ -594,5 +587,17 @@ export function registerAudioIpc(
     ipcMain.removeHandler(IPC_CHANNELS.AUDIO_TRANSCRIPT_PARTIAL);
 
     ipcMain.removeHandler(IPC_CHANNELS.AUDIO_TRANSCRIPT_FINAL);
+
+    const results = await Promise.allSettled(
+      handles.map((handle) => handle.capture.dispose()),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        console.error(
+          `[VEYRA audio] Unable to release audio capture for session ${handles[index].sessionId}.`,
+          result.reason,
+        );
+      }
+    }
   };
 }

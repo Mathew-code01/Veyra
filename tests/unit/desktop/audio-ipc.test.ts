@@ -46,8 +46,8 @@ describe("Audio IPC", () => {
     handlers = handlerMap(ipcMain);
   });
 
-  afterEach(() => {
-    unregister?.();
+  afterEach(async () => {
+    await unregister?.();
     unregister = undefined;
   });
 

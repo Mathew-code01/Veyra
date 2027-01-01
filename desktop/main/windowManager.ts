@@ -22,6 +22,9 @@ import {
 
 let mainWindow: BrowserWindow | null = null;
 let overlayCleanup: (() => void) | null = null;
+let mainWindowCloseHandler:
+  | ((event: { preventDefault(): void }, window: BrowserWindow) => void)
+  | null = null;
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -82,6 +85,12 @@ export function getMainWindow(): BrowserWindow | null {
   }
 
   return mainWindow;
+}
+
+export function registerMainWindowCloseHandler(
+  handler: (event: { preventDefault(): void }, window: BrowserWindow) => void,
+): void {
+  mainWindowCloseHandler = handler;
 }
 
 export function isMainWindowAvailable(): boolean {
@@ -232,6 +241,10 @@ function configureExternalNavigation(window: BrowserWindow): void {
 }
 
 function configureWindowLifecycle(window: BrowserWindow): void {
+  window.on("close", (event) => {
+    mainWindowCloseHandler?.(event, window);
+  });
+
   window.on("closed", () => {
     if (mainWindow === window) {
       mainWindow = null;

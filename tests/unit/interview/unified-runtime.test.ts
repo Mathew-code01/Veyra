@@ -42,6 +42,31 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     }
   });
 
+  it("pauses only active sessions when preparing for graceful shutdown", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+    const sessionRepo = new SessionRepository();
+    const active = sessionRepo.create({
+      profileId: "profile-1",
+      mode: "mixed",
+      status: "active",
+      settings: { interviewMode: "live" },
+    });
+    const completed = sessionRepo.create({
+      profileId: "profile-1",
+      mode: "mixed",
+      status: "completed",
+      settings: { interviewMode: "practice" },
+    });
+
+    const paused = sessionRepo.pauseActiveSessions();
+
+    expect(paused.map((session) => session.id)).toEqual([active.id]);
+    expect(sessionRepo.getById(active.id)?.status).toBe("paused");
+    expect(sessionRepo.getById(active.id)?.endedAt).toBeNull();
+    expect(sessionRepo.getById(completed.id)?.status).toBe("completed");
+  });
+
   it("creates, starts, processes typed question, submits answer, persists and recovers practice session", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");

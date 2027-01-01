@@ -1,21 +1,98 @@
 // desktop/main/index.ts
 
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, dialog, ipcMain } from "electron";
+import type { BrowserWindow } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
-import { initializeApplication, shutdownApplication } from "./appLifecycle";
+import {
+  getActiveSessionCount,
+  initializeApplication,
+  shutdownApplication,
+} from "./appLifecycle";
+import {
+  ApplicationCloseGuard,
+  type CloseConfirmationAction,
+  type CloseConfirmationState,
+} from "./applicationCloseGuard";
 
 import {
   createMainWindow,
+  focusMainWindow,
   getMainWindow,
+  getOverlayWindowExported,
   isMainWindowAvailable,
+  registerMainWindowCloseHandler,
 } from "./windowManager";
 
 const isDevelopment = process.env.NODE_ENV === "development" && !app.isPackaged;
 
 let ipcRegistered = false;
 let shuttingDown = false;
+
+const closeGuard = new ApplicationCloseGuard({
+  getActiveSessionCount,
+  showConfirmation: (_window, state) =>
+    showCloseConfirmation(getMainWindow(), state),
+  quit: () => app.quit(),
+  onError: (message, error) => {
+    console.error(`[VEYRA lifecycle] ${message}`, error);
+  },
+});
+
+async function showCloseConfirmation(
+  window: BrowserWindow | null,
+  state: CloseConfirmationState,
+): Promise<CloseConfirmationAction> {
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) {
+      window.restore();
+    }
+    window.show();
+  }
+
+  const overlay = getOverlayWindowExported();
+  const restoreOverlay = Boolean(overlay && !overlay.isDestroyed() && overlay.isVisible());
+  if (restoreOverlay) {
+    overlay?.hide();
+  }
+
+  let action: CloseConfirmationAction = "stay";
+  try {
+    const isActive = state === "active";
+    const options = {
+      type: "warning" as const,
+      title: isActive ? "A VEYRA session is still active" : "VEYRA could not check your session",
+      message: isActive
+        ? "Quitting VEYRA will stop live assistance."
+        : "VEYRA could not confirm whether a session is active.",
+      detail: isActive
+        ? "If shutdown completes normally, your session will be saved as paused. Live audio assistance will not resume automatically."
+        : "To protect your work, keep VEYRA open or minimise the dashboard. Quitting may interrupt active assistance.",
+      buttons: isActive
+        ? ["Keep VEYRA open", "Minimise dashboard", "Stop assistance and quit"]
+        : ["Keep VEYRA open", "Minimise dashboard", "Quit VEYRA anyway"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const response =
+      window && !window.isDestroyed()
+        ? await dialog.showMessageBox(window, options)
+        : await dialog.showMessageBox(options);
+    action =
+      response === 1
+        ? "minimize"
+        : response === 2
+          ? "quit"
+          : "stay";
+    return action;
+  } finally {
+    if (action !== "quit" && restoreOverlay && overlay && !overlay.isDestroyed()) {
+      overlay.show();
+    }
+  }
+}
 
 function registerIPC(): void {
   if (ipcRegistered) {
@@ -130,12 +207,22 @@ function registerSecurityHandlers(): void {
 
 function registerApplicationEvents(): void {
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!isMainWindowAvailable()) {
       createMainWindow();
+    } else {
+      focusMainWindow();
     }
   });
 
+  registerMainWindowCloseHandler((event, window) => {
+    closeGuard.handleMainWindowClose(event, window);
+  });
+
   app.on("before-quit", (event) => {
+    if (closeGuard.handleBeforeQuit(event, getMainWindow())) {
+      return;
+    }
+
     if (shuttingDown) {
       return;
     }

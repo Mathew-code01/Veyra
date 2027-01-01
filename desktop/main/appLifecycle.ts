@@ -170,7 +170,7 @@ let cleanupWorkspaceProfileIpc: (() => void) | null = null;
 let cleanupPracticeIpc: (() => void) | null = null;
 let cleanupInterviewRuntimeIpc: (() => void) | null = null;
 
-let cleanupAudioIpc: (() => void) | null = null;
+let cleanupAudioIpc: (() => Promise<void>) | null = null;
 
 let cleanupCaptureIpc: (() => void) | null = null;
 
@@ -178,7 +178,7 @@ let cleanupVisionIpc: (() => void) | null = null;
 
 let practiceSessionEngine: PracticeSessionEngine | null = null;
 let interviewRuntime: UnifiedInterviewRuntime | null = null;
-let cleanupAudioRuntimeIpc: (() => void) | null = null;
+let cleanupAudioRuntimeIpc: (() => Promise<void>) | null = null;
 let cleanupProvidersIpc: (() => void) | null = null;
 
 let cleanupAppIpc: (() => void) | null = null;
@@ -187,6 +187,11 @@ let cleanupPlatformIpc: (() => void) | null = null;
 let cleanupUpdaterIpc: (() => void) | null = null;
 
 let credentialStore: SecureCredentialStore | null = null;
+let activeSessionRepository: SessionRepository | null = null;
+
+export function getActiveSessionCount(): number {
+  return activeSessionRepository?.listActiveSessions().length ?? 0;
+}
 
 export async function initializeApplication(): Promise<void> {
   if (initialized) {
@@ -703,6 +708,7 @@ async function initializeApplicationServices(): Promise<void> {
    * --------------------------------------------------------------------------
    */
   const sessionRepo = new SessionRepository();
+  activeSessionRepository = sessionRepo;
   const questionRepo = new QuestionRepository();
   const answerRepo = new AnswerRepository();
 
@@ -931,14 +937,25 @@ async function shutdownApplicationServices(): Promise<void> {
     cleanupInterviewRuntimeIpc = null;
   }
   if (cleanupAudioRuntimeIpc) {
-    cleanupAudioRuntimeIpc();
+    await cleanupAudioRuntimeIpc();
     cleanupAudioRuntimeIpc = null;
   }
 
   if (cleanupAudioIpc) {
-    cleanupAudioIpc();
+    await cleanupAudioIpc();
 
     cleanupAudioIpc = null;
+  }
+
+  if (activeSessionRepository) {
+    try {
+      const pausedSessions = activeSessionRepository.pauseActiveSessions();
+      if (pausedSessions.length > 0) {
+        console.info(`[VEYRA shutdown] Saved ${pausedSessions.length} active session(s) as paused.`);
+      }
+    } catch (error) {
+      console.error("[VEYRA shutdown] Unable to preserve active session state.", error);
+    }
   }
 
   if (cleanupCaptureIpc) {
@@ -996,6 +1013,7 @@ if (cleanupProvidersIpc) {
     closeDatabase();
     databaseHandle = null;
   }
+  activeSessionRepository = null;
 
   aiManager = null;
   interviewIntelligence = null;

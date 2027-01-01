@@ -4,6 +4,8 @@ import type { IpcMain } from "electron";
 import { IPC_CHANNELS } from "../../../shared/constants/events";
 import { registerAudioRuntimeIpc } from "../../../desktop/ipc/audio-runtime.ipc";
 import type { UnifiedInterviewRuntime } from "../../../core/interview/runtime/UnifiedInterviewRuntime";
+import type { AudioCaptureLifecycle } from "../../../desktop/audio/AudioCaptureLifecycle";
+import { createMockTranscriptionAdapter } from "../../../core/audio/TranscriptionAdapter";
 
 function makeIpcMain() {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
@@ -42,6 +44,46 @@ describe("audio runtime IPC", () => {
     );
     expect(createCaptureLifecycle).not.toHaveBeenCalled();
 
-    cleanup();
+    await cleanup();
+  });
+
+  it("awaits active audio resource disposal during shutdown", async () => {
+    const { ipcMain, handlers } = makeIpcMain();
+    let resolveDisposal: (() => void) | undefined;
+    const disposal = new Promise<void>((resolve) => {
+      resolveDisposal = resolve;
+    });
+    const captureLifecycle = {
+      permission: "granted",
+      isCapturing: true,
+      isPaused: false,
+      onError: vi.fn(),
+      onChunk: vi.fn(),
+      start: vi.fn(async () => {}),
+      dispose: vi.fn(() => disposal),
+    } as unknown as AudioCaptureLifecycle;
+    const cleanup = registerAudioRuntimeIpc({
+      ipcMain,
+      runtime: {} as UnifiedInterviewRuntime,
+      getActiveProfileId: () => "profile-1",
+      createCaptureLifecycle: () => captureLifecycle,
+      createTranscriptionAdapter: () => createMockTranscriptionAdapter(),
+    });
+    const sender = { sender: { isDestroyed: () => false } };
+    const start = handlers.get(IPC_CHANNELS.AUDIO_RUNTIME_SESSION_START);
+    const started = await start?.(sender, { sessionId: "session-1" });
+    expect(started).toMatchObject({ success: true });
+
+    let cleanupFinished = false;
+    const cleanupPromise = cleanup().then(() => {
+      cleanupFinished = true;
+    });
+    await Promise.resolve();
+    expect(captureLifecycle.dispose).toHaveBeenCalledOnce();
+    expect(cleanupFinished).toBe(false);
+
+    resolveDisposal?.();
+    await cleanupPromise;
+    expect(cleanupFinished).toBe(true);
   });
 });

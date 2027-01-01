@@ -75,7 +75,7 @@ function assertRequestObject(value: unknown): Record<string, unknown> {
 
 export function registerAudioRuntimeIpc(
   options: RegisterAudioRuntimeIpcOptions,
-): () => void {
+): () => Promise<void> {
   const { ipcMain, runtime, getActiveProfileId } = options;
 
   const createCaptureLifecycle =
@@ -255,7 +255,7 @@ export function registerAudioRuntimeIpc(
   ipcMain.handle(IPC_CHANNELS.AUDIO_RUNTIME_SESSION_STATE, stateHandler);
   ipcMain.handle(IPC_CHANNELS.AUDIO_TRANSCRIPT_SUBMIT, submitHandler);
 
-  return () => {
+  return async () => {
     for (const ch of [
       IPC_CHANNELS.AUDIO_RUNTIME_SESSION_START,
       IPC_CHANNELS.AUDIO_RUNTIME_SESSION_STOP,
@@ -264,9 +264,18 @@ export function registerAudioRuntimeIpc(
     ]) {
       ipcMain.removeHandler(ch);
     }
-    for (const handle of bridges.values()) {
-      void handle.bridge.dispose();
-    }
+    const handles = [...bridges.values()];
     bridges.clear();
+    const results = await Promise.allSettled(
+      handles.map((handle) => handle.bridge.dispose()),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        console.error(
+          `[VEYRA audio] Unable to release audio resources for session ${handles[index].sessionId}.`,
+          result.reason,
+        );
+      }
+    }
   };
 }
