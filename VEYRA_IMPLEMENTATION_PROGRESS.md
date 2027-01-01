@@ -414,6 +414,33 @@ following local repository states were checked during this continuation:
   originals are inspected and an integration plan is approved.
 - The Website's existing changes and its one-ahead/five-behind branch state
   were preserved; they were not reconciled or deployed in this Desktop cycle.
-- Next implementation increment: pass the existing interview-specific answer
-  plan into AI guidance so behavioural, coding, system-design, and case
-  questions receive appropriate structures without inventing candidate facts.
+- The next increment, passing the interview-specific answer plan into AI
+  guidance, is recorded below.
+
+## Desktop continuation — plan-guided AI responses (2027-01-01)
+
+This update supersedes the preceding Desktop branch snapshot. Desktop is on
+`feat/desktop-premium-experience` at
+`847e0e2276af329e5fcbcfc6d28da81280485ed5`, seven commits ahead of its
+upstream. Existing unrelated modified and untracked Desktop work remains
+untouched.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Desktop commit `b3bef97` passes the answer planner's framework, target
+  outcome, ordered steps, and cautions into AI guidance generation.
+- Focused tests verify distinct behavioural (`STAR_L`) and technical (`TET`)
+  prompt structures and verify the prompt distinguishes answer structure from
+  candidate facts. The instructions allow general technical/hypothetical
+  reasoning while prohibiting unsupported candidate history, achievements,
+  metrics, technologies, or qualifications.
+- `vitest` focused runtime suite — PASS, 1 file / 6 tests;
+  `npm run typecheck` — PASS; changed-file ESLint — PASS; `git diff --check`
+  — PASS. No real provider, packaged application, or live interview was used.
+- No Website or Platform dependency; no push, merge, release, or deployment.
+
+The next useful Desktop increment is continuity across adjacent interview
+questions and answers, with a bounded context window that avoids mixing
+unrelated candidate evidence. Semantic paraphrase retrieval remains a
+limitation. Original Download-page refinement files are still **BLOCKED —
+awaiting user upload**.
