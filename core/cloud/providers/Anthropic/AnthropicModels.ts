@@ -1,0 +1,73 @@
+import type { CloudModel } from "../../CloudModel";
+import { createCloudCapabilities } from "../../CloudCapabilities";
+
+export const ANTHROPIC_MODELS: readonly CloudModel[] = Object.freeze([
+  {
+    id: "claude-opus-5-6",
+    providerId: "anthropic",
+    modelId: "claude-opus-5-6",
+    displayName: "Claude Opus 5.6",
+    modalities: ["text", "vision", "multimodal"],
+    tasks: ["text_generation", "vision"],
+    capabilities: createCloudCapabilities({
+      textGeneration: true,
+      streaming: true,
+      vision: true,
+      structuredOutput: true,
+    }),
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    production: true,
+  },
+  {
+    id: "claude-fable-5-2",
+    providerId: "anthropic",
+    modelId: "claude-fable-5-2",
+    displayName: "Claude Fable 5.2",
+    modalities: ["text", "vision", "multimodal"],
+    tasks: ["text_generation", "vision"],
+    capabilities: createCloudCapabilities({
+      textGeneration: true,
+      streaming: true,
+      vision: true,
+      structuredOutput: true,
+    }),
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    production: true,
+  },
+  {
+    id: "claude-sonnet-5-6",
+    providerId: "anthropic",
+    modelId: "claude-sonnet-5-6",
+    displayName: "Claude Sonnet 5.6",
+    modalities: ["text", "vision", "multimodal"],
+    tasks: ["text_generation", "vision"],
+    capabilities: createCloudCapabilities({
+      textGeneration: true,
+      streaming: true,
+      vision: true,
+      structuredOutput: true,
+    }),
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    production: true,
+  },
+  {
+    id: "claude-haiku-5-5",
+    providerId: "anthropic",
+    modelId: "claude-haiku-5-5",
+    displayName: "Claude Haiku 5.5",
+    modalities: ["text", "vision", "multimodal"],
+    tasks: ["text_generation", "vision"],
+    capabilities: createCloudCapabilities({
+      textGeneration: true,
+      streaming: true,
+      vision: true,
+      structuredOutput: true,
+    }),
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+    production: true,
+  },
+]);

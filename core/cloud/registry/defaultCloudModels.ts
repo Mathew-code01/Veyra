@@ -33,7 +33,9 @@ export interface DefaultCloudModel {
     | "cerebras"
     | "mistral"
     | "openrouter"
-    | "huggingface";
+    | "huggingface"
+    | "openai"
+    | "anthropic";
 
   readonly name: string;
 
@@ -66,6 +68,72 @@ export interface DefaultCloudModel {
 
 export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
   Object.freeze([
+    {
+      id: "gpt-6.3-astra",
+      providerId: "openai",
+      name: "GPT-6.3 Astra",
+      capabilities: ["text_generation", "streaming", "vision"],
+      contextWindow: 1_050_000,
+      production: true,
+    },
+    {
+      id: "gpt-6.2-sol",
+      providerId: "openai",
+      name: "GPT-6.2 Sol",
+      capabilities: ["text_generation", "streaming", "vision"],
+      contextWindow: 1_050_000,
+      production: true,
+    },
+    {
+      id: "gpt-6.1-terra",
+      providerId: "openai",
+      name: "GPT-6.1 Terra",
+      capabilities: ["text_generation", "streaming", "vision"],
+      contextWindow: 1_050_000,
+      production: true,
+    },
+    {
+      id: "gpt-6-luna",
+      providerId: "openai",
+      name: "GPT-6 Luna",
+      capabilities: ["text_generation", "streaming", "vision"],
+      default: true,
+      contextWindow: 1_050_000,
+      production: true,
+    },
+    {
+      id: "claude-opus-5-6",
+      providerId: "anthropic",
+      name: "Claude Opus 5.6",
+      capabilities: ["text_generation", "streaming", "vision", "structured_output"],
+      contextWindow: 1_000_000,
+      production: true,
+    },
+    {
+      id: "claude-fable-5-2",
+      providerId: "anthropic",
+      name: "Claude Fable 5.2",
+      capabilities: ["text_generation", "streaming", "vision", "structured_output"],
+      contextWindow: 1_000_000,
+      production: true,
+    },
+    {
+      id: "claude-sonnet-5-6",
+      providerId: "anthropic",
+      name: "Claude Sonnet 5.6",
+      capabilities: ["text_generation", "streaming", "vision", "structured_output"],
+      default: true,
+      contextWindow: 1_000_000,
+      production: true,
+    },
+    {
+      id: "claude-haiku-5-5",
+      providerId: "anthropic",
+      name: "Claude Haiku 5.5",
+      capabilities: ["text_generation", "streaming", "vision", "structured_output"],
+      contextWindow: 1_000_000,
+      production: true,
+    },
     // ========================================================================
     // GEMINI
     // ========================================================================
@@ -83,7 +151,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "vision",
         "document_analysis",
         "structured_output",
-        "tool_calling",
       ],
 
       default: true,
@@ -107,7 +174,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "vision",
         "document_analysis",
         "structured_output",
-        "tool_calling",
       ],
 
       production: false,
@@ -131,7 +197,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "text_generation",
         "streaming",
         "structured_output",
-        "tool_calling",
       ],
 
       default: true,
@@ -216,7 +281,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "text_generation",
         "streaming",
         "structured_output",
-        "tool_calling",
       ],
 
       default: true,
@@ -243,7 +307,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "streaming",
         "vision",
         "structured_output",
-        "tool_calling",
       ],
 
       default: true,
@@ -301,7 +364,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "streaming",
         "vision",
         "structured_output",
-        "tool_calling",
       ],
 
       default: true,
@@ -324,7 +386,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "streaming",
         "vision",
         "structured_output",
-        "tool_calling",
       ],
 
       production: true,
@@ -344,7 +405,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "streaming",
         "vision",
         "structured_output",
-        "tool_calling",
       ],
 
       production: false,
@@ -363,7 +423,6 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
         "text_generation",
         "streaming",
         "structured_output",
-        "tool_calling",
       ],
 
       production: true,

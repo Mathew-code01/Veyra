@@ -27,7 +27,7 @@ export const OPENROUTER_MODELS: readonly CloudModel[] = Object.freeze([
       streaming: true,
       vision: true,
       structuredOutput: true,
-      toolCalling: true,
+      toolCalling: false,
     }),
     production: true,
     metadata: {

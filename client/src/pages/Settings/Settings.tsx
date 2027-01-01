@@ -15,6 +15,8 @@ import type {
 } from "../../../../desktop/ipc/providers.ipc";
 
 const PROVIDER_LINKS: Record<string, { keyUrl: string; note: string }> = {
+  openai: { keyUrl: "https://platform.openai.com/api-keys", note: "OpenAI API key" },
+  anthropic: { keyUrl: "https://console.anthropic.com/settings/keys", note: "Anthropic API key" },
   gemini: { keyUrl: "https://aistudio.google.com/app/apikey", note: "Google AI Studio API key" },
   groq: { keyUrl: "https://console.groq.com/keys", note: "Groq API key" },
   mistral: { keyUrl: "https://console.mistral.ai/api-keys/", note: "Mistral API key" },
@@ -32,6 +34,7 @@ function AiProviderSettings() {
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [selectedModels, setSelectedModels] = useState<Record<string, string>>({});
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, { models: ProviderStatus["models"]; warning?: string }>>({});
 
   const refresh = useCallback(async () => {
     setError(undefined);
@@ -72,8 +75,11 @@ function AiProviderSettings() {
         throw new Error(result.error?.message ?? "Could not save the key.");
       }
       setSecrets((current) => ({ ...current, [provider.providerId]: "" }));
-      setMessage(`Credential saved securely for ${provider.name}.`);
+      setMessage(result.data?.validated
+        ? `Credential saved securely and validated for ${provider.name}.`
+        : `Credential saved securely for ${provider.name}.`);
       await refresh();
+      await refreshModels({ ...provider, configured: true }, false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Credential save failed.");
     } finally {
@@ -81,7 +87,7 @@ function AiProviderSettings() {
     }
   };
 
-  const verifyKey = async (provider: ProviderStatus) => {
+  const verifyKey = async (provider: ProviderStatus): Promise<boolean> => {
     setBusyProvider(provider.providerId);
     setError(undefined);
     setMessage(undefined);
@@ -96,8 +102,10 @@ function AiProviderSettings() {
       setMessage(
         `${provider.name}: ${health.status}${health.latencyMs === undefined ? "" : ` (${health.latencyMs} ms)`}${health.error ? ` — ${health.error}` : ""}.`,
       );
+      return health.verified;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Credential health check failed.");
+      return false;
     } finally {
       setBusyProvider(undefined);
     }
@@ -114,6 +122,11 @@ function AiProviderSettings() {
       if (!result.success) {
         throw new Error(result.error?.message ?? "Could not delete the credential.");
       }
+      setModelCatalogs((current) => {
+        const next = { ...current };
+        delete next[provider.providerId];
+        return next;
+      });
       setMessage(`Stored credential removed for ${provider.name}.`);
       await refresh();
     } catch (caught) {
@@ -145,8 +158,9 @@ function AiProviderSettings() {
 
   const savePreferredModel = async (provider: ProviderStatus) => {
     const modelId = selectedModels[provider.providerId] ?? provider.preferredModel ?? "";
-    if (!modelId || !provider.models.some((model) => model.modelId === modelId)) {
-      setError("Choose a model from this provider's supported catalogue.");
+    const models = modelCatalogs[provider.providerId]?.models ?? provider.models;
+    if (!modelId || !models.some((model) => model.modelId === modelId && model.selectable)) {
+      setError("Refresh this provider's models and choose one currently available to the account and supported by VEYRA.");
       return;
     }
     setBusyProvider(provider.providerId);
@@ -164,6 +178,40 @@ function AiProviderSettings() {
     }
   };
 
+  const refreshModels = async (
+    provider: ProviderStatus,
+    forceRefresh = true,
+  ) => {
+    setBusyProvider(provider.providerId);
+    setError(undefined);
+    setMessage(undefined);
+    try {
+      const result = await window.veyra.providers.listModels({
+        providerId: provider.providerId,
+        refresh: forceRefresh,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error?.message ?? "Could not refresh provider models.");
+      }
+      setModelCatalogs((current) => ({
+        ...current,
+        [provider.providerId]: {
+          models: result.data!.models,
+          warning: result.data!.warning,
+        },
+      }));
+      const available = result.data.models.filter((model) => model.selectable).length;
+      setMessage(
+        result.data.warning ??
+          `${provider.name}: discovered ${available} model(s) available to this account and supported by VEYRA.`,
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not refresh provider models.");
+    } finally {
+      setBusyProvider(undefined);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <header>
@@ -171,7 +219,9 @@ function AiProviderSettings() {
         <p className="mt-1 max-w-3xl text-sm leading-6 text-ink-soft">
           Keys are stored locally using OS-backed encryption and never returned to the interface. Connection
           checks call each provider&apos;s authenticated health/model endpoint; they do not run an inference
-          request.
+          request. ChatGPT, Claude, and Gemini consumer subscriptions do not include API credits. API access may
+          require separate billing or prepaid credits. Some providers offer free tiers or trial credits; availability
+          and limits depend on the provider and account. VEYRA does not control provider pricing.
         </p>
       </header>
 
@@ -305,7 +355,9 @@ function AiProviderSettings() {
 
               <div className="mt-5 border-t border-line pt-4">
                 <h4 className="text-sm font-medium text-ink">Model catalog</h4>
-                {provider.models.length ? (
+                {(() => {
+                  const models = modelCatalogs[provider.providerId]?.models ?? provider.models;
+                  return models.length ? (
                   <div className="mt-2 flex flex-wrap items-end gap-2">
                     <label className="min-w-64 flex-1 text-xs font-medium text-ink-soft">
                       Preferred model
@@ -320,11 +372,23 @@ function AiProviderSettings() {
                         className="veyra-input mt-1.5 px-3"
                       >
                         <option value="" disabled>
-                          Select a supported model
+                          Refresh models to confirm account availability
                         </option>
-                        {provider.models.map((model) => (
-                          <option key={model.modelId} value={model.modelId}>
+                        {models.map((model) => (
+                          <option key={model.modelId} value={model.modelId} disabled={!model.selectable}>
                             {model.displayName} — {model.modelId}
+                            {model.lifecycle === "retired"
+                              ? " (retired)"
+                              : model.lifecycle === "deprecated"
+                                ? " (deprecated)"
+                                : model.accountAvailability === "unknown"
+                                  ? " (availability unknown)"
+                                  : model.accountAvailability === "not_available"
+                                    ? " (not available to account)"
+                                    : !model.selectable
+                                      ? " (capability not verified)"
+                                      : ""}
+                            {model.contextWindow ? ` · ${model.contextWindow.toLocaleString()} context` : ""}
                           </option>
                         ))}
                       </select>
@@ -332,7 +396,16 @@ function AiProviderSettings() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={Boolean(busyProvider) || !provider.models.length}
+                      disabled={Boolean(busyProvider) || !provider.configured}
+                      loading={busyProvider === provider.providerId}
+                      onClick={() => void refreshModels(provider)}
+                    >
+                      <RefreshCw size={14} /> Refresh models
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(busyProvider) || !models.some((model) => model.selectable)}
                       loading={busyProvider === provider.providerId}
                       onClick={() => void savePreferredModel(provider)}
                     >
@@ -341,15 +414,78 @@ function AiProviderSettings() {
                   </div>
                 ) : (
                   <p className="mt-2 text-sm text-ink-soft">No catalog entries are registered.</p>
+                );
+                })()}
+                {modelCatalogs[provider.providerId]?.warning && (
+                  <p role="status" className="mt-2 text-xs text-warning">{modelCatalogs[provider.providerId]?.warning}</p>
                 )}
+                {provider.preferredModel &&
+                  modelCatalogs[provider.providerId]?.models.find(
+                    (model) => model.modelId === provider.preferredModel,
+                  )?.accountAvailability === "not_available" && (
+                    <p role="status" className="mt-2 text-xs text-warning">
+                      The saved model is not listed for this account. VEYRA has kept your selection unchanged; refresh and choose another supported model if you want to change it.
+                    </p>
+                  )}
+                {provider.preferredModel &&
+                  (modelCatalogs[provider.providerId]?.models ?? provider.models).find(
+                    (model) => model.modelId === provider.preferredModel,
+                  )?.lifecycle === "retired" && (
+                    <p role="alert" className="mt-2 text-xs leading-5 text-warning">
+                      The saved model has been retired. Refresh the catalogue and select another available model; VEYRA will not switch models or providers automatically.
+                    </p>
+                  )}
+                {(() => {
+                  const models = modelCatalogs[provider.providerId]?.models ?? provider.models;
+                  const selectedModelId =
+                    selectedModels[provider.providerId] ?? provider.preferredModel;
+                  const model = models.find(
+                    (candidate) => candidate.modelId === selectedModelId,
+                  );
+                  if (!model) return null;
+                  return (
+                    <p className="mt-2 text-xs leading-5 text-ink-soft">
+                      Selected model: {model.capabilities.text ? "supports VEYRA text interview workflows" : "text compatibility not verified"}
+                      {model.capabilities.streaming ? ", streaming" : ""}
+                      {model.capabilities.vision ? ", image input" : ""}
+                      {model.capabilities.structuredOutput ? ", structured output" : ""}
+                      {model.capabilities.toolCalling ? ", tool calling" : ""}
+                      {model.contextWindow
+                        ? `, ${model.contextWindow.toLocaleString()}-token context`
+                        : ""}
+                      {model.lifecycle === "deprecated"
+                        ? `; provider marks this model deprecated${model.retirementDate ? ` (retirement ${model.retirementDate})` : ""}`
+                        : ""}
+                      .
+                    </p>
+                  );
+                })()}
+                {(modelCatalogs[provider.providerId]?.models ?? provider.models)
+                  .find(
+                    (model) =>
+                      model.modelId ===
+                      (selectedModels[provider.providerId] ?? provider.preferredModel),
+                  )
+                  ?.limitations?.map((limitation) => (
+                    <p key={limitation} className="mt-1 text-xs leading-5 text-warning">
+                      {limitation}
+                    </p>
+                  ))}
                 <p className="mt-2 text-xs leading-5 text-ink-faint">
                   Capabilities:{" "}
                   {Object.entries(provider.capabilities)
                     .filter(([, supported]) => supported)
                     .map(([name]) => name)
                     .join(", ") || "none reported"}
-                  . The list is the app&apos;s supported catalogue; access can vary by provider account.
+                  . Account availability is checked when you refresh. Newly discovered models remain unavailable for selection until VEYRA has verified their capabilities and request compatibility.
                 </p>
+                {(modelCatalogs[provider.providerId]?.models ?? provider.models).some(
+                  (model) => model.lifecycle === "deprecated",
+                ) && (
+                  <p role="status" className="mt-2 text-xs text-warning">
+                    A deprecated model may be retired by its provider. VEYRA will keep your choice and will not switch to another model automatically.
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>

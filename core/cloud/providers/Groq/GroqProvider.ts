@@ -66,6 +66,7 @@ import {
   assertCapability,
   createAuthorizationHeaders,
   createStream,
+  discoverOpenAICompatibleModels,
   type CloudProviderDependencies,
 } from "../../CloudProviderSupport";
 
@@ -89,7 +90,7 @@ export class GroqProvider implements CloudProvider {
     embeddings: false,
     documentAnalysis: false,
     structuredOutput: true,
-    toolCalling: true,
+    toolCalling: false,
   });
 
   public readonly models: readonly CloudModel[] = GROQ_MODELS;
@@ -145,6 +146,9 @@ export class GroqProvider implements CloudProvider {
   ): Promise<CloudResponse> {
     switch (request.type) {
       case "text_generation":
+        this.assertToolCallingUnsupported(request);
+        return this.generateText(request, options);
+
       case "vision":
         return this.generateText(request, options);
 
@@ -327,6 +331,7 @@ export class GroqProvider implements CloudProvider {
       );
     }
 
+    this.assertToolCallingUnsupported(request);
     const model = resolveModel(
       this.models,
       request.model,
@@ -736,7 +741,26 @@ export class GroqProvider implements CloudProvider {
           error instanceof Error ? error.message : "Groq health check failed.",
       };
     }
-  }
+    }
+
+    public async discoverModels(signal?: AbortSignal) {
+      const apiKey = await resolveCredential(this.config, this.credentialResolver);
+      return this.discoverModelsWithCredential(apiKey, signal);
+    }
+
+    public async discoverModelsWithCredential(
+      apiKey: string,
+      signal?: AbortSignal,
+    ) {
+      return discoverOpenAICompatibleModels({
+        baseUrl: this.baseUrl(),
+        apiKey,
+        http: this.http,
+        timeoutMs: this.config.timeoutMs,
+        headers: this.config.headers,
+        signal,
+      });
+    }
 
   // ==========================================================================
   // URL
@@ -845,6 +869,22 @@ export class GroqProvider implements CloudProvider {
       case "wav":
       default:
         return "audio/wav";
+    }
+
+  }
+
+  private assertToolCallingUnsupported(
+    request: Extract<CloudRequest, { type: "text_generation" }>,
+  ): void {
+    if (
+      request.options?.tools?.length ||
+      request.messages.some((message) => message.role === "tool")
+    ) {
+      throw new CloudError(
+        "Tool calling and tool-result messages are not supported by Veyra's Groq adapter.",
+        "UNSUPPORTED",
+        { retryable: false, providerId: this.id },
+      );
     }
   }
 }

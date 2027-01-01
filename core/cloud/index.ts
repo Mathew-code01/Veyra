@@ -141,3 +141,7 @@ export { MistralProvider } from "./providers/Mistral/MistralProvider";
 export { OpenRouterProvider } from "./providers/OpenRouter/OpenRouterProvider";
 
 export { HuggingFaceProvider } from "./providers/HuggingFace/HuggingFaceProvider";
+
+export { OpenAIProvider } from "./providers/OpenAI/OpenAIProvider";
+
+export { AnthropicProvider } from "./providers/Anthropic/AnthropicProvider";

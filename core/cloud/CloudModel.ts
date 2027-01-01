@@ -110,7 +110,27 @@ export interface CloudModel {
   readonly production: boolean;
 
   /**
+   * Provider-reported lifecycle, when available.
+   */
+  readonly lifecycle?: "active" | "deprecated" | "retired";
+
+  /**
+   * Provider/model constraints surfaced to users.
+   */
+  readonly limitations?: readonly string[];
+
+  /**
    * Optional provider/model metadata.
    */
   readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface DiscoveredCloudModel {
+  readonly modelId: string;
+  readonly displayName: string;
+  readonly capabilities?: Partial<CloudCapabilities>;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly lifecycle?: "active" | "deprecated" | "retired";
+  readonly retirementDate?: string;
 }

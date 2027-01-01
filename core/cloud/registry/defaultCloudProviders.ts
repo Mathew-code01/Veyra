@@ -41,6 +41,8 @@ import { CerebrasProvider } from "../providers/Cerebras/CerebrasProvider";
 import { MistralProvider } from "../providers/Mistral/MistralProvider";
 import { OpenRouterProvider } from "../providers/OpenRouter/OpenRouterProvider";
 import { HuggingFaceProvider } from "../providers/HuggingFace/HuggingFaceProvider";
+import { OpenAIProvider } from "../providers/OpenAI/OpenAIProvider";
+import { AnthropicProvider } from "../providers/Anthropic/AnthropicProvider";
 
 // ============================================================================
 // TYPES
@@ -244,6 +246,48 @@ export function createDefaultCloudProviders(
   });
 
   const providers: CloudProvider[] = [];
+
+  // ==========================================================================
+  // OPENAI
+  // ==========================================================================
+
+  if (allowUnconfigured || hasEnvironmentVariable("OPENAI_API_KEY")) {
+    const config = createProviderConfig({
+      id: "openai",
+      name: "OpenAI",
+      baseUrl: "https://api.openai.com/v1",
+      credentialReference: "OPENAI_API_KEY",
+      timeoutMs,
+      maxRetries,
+      defaultModels: {
+        text_generation: "gpt-6-luna",
+        vision: "gpt-6-luna",
+      },
+    });
+
+    providers.push(new OpenAIProvider(config, dependencies));
+  }
+
+  // ==========================================================================
+  // ANTHROPIC
+  // ==========================================================================
+
+  if (allowUnconfigured || hasEnvironmentVariable("ANTHROPIC_API_KEY")) {
+    const config = createProviderConfig({
+      id: "anthropic",
+      name: "Anthropic Claude",
+      baseUrl: "https://api.anthropic.com/v1",
+      credentialReference: "ANTHROPIC_API_KEY",
+      timeoutMs,
+      maxRetries,
+      defaultModels: {
+        text_generation: "claude-sonnet-5-6",
+        vision: "claude-sonnet-5-6",
+      },
+    });
+
+    providers.push(new AnthropicProvider(config, dependencies));
+  }
 
   // ==========================================================================
   // GEMINI

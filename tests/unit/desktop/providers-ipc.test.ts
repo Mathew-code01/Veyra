@@ -258,7 +258,14 @@ describe("registerProvidersIpc", () => {
   it("save-credential stores without returning the raw secret", async () => {
     const credentialStore = makeCredentialStore();
     const registry = new CloudProviderRegistry();
-    registry.register(makeProvider("gemini", "Google Gemini"));
+    const validateCandidate = vi.fn(async () => [
+      { modelId: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
+    ]);
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      discoverModelsWithCredential: validateCandidate,
+    } as unknown as CloudProvider;
+    registry.register(provider);
 
     const ipcMain = makeIpcMain();
 
@@ -292,8 +299,13 @@ describe("registerProvidersIpc", () => {
 
     if (result.success) {
       expect(result.data.configured).toBe(true);
+      expect(result.data.validated).toBe(true);
     }
 
+    expect(validateCandidate).toHaveBeenCalledWith("super-secret-key");
+    expect(validateCandidate.mock.invocationCallOrder[0]).toBeLessThan(
+      credentialStore.storeCredential.mock.invocationCallOrder[0],
+    );
     expect(credentialStore.storeCredential).toHaveBeenCalledWith(
       "profile-1",
 
@@ -304,6 +316,74 @@ describe("registerProvidersIpc", () => {
 
     // The raw secret must not be in the response.
     expect(JSON.stringify(result)).not.toContain("super-secret-key");
+  });
+
+  it("does not replace a stored key when candidate-key authentication fails", async () => {
+    const credentialStore = makeCredentialStore();
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      discoverModelsWithCredential: vi.fn(async () => {
+        throw new Error("401 invalid api key: candidate-secret");
+      }),
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_SAVE_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+    const result = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini", secret: "candidate-secret" },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error.message).toContain("Authentication failed");
+    expect(JSON.stringify(result)).not.toContain("candidate-secret");
+    expect(credentialStore.storeCredential).not.toHaveBeenCalled();
+  });
+
+  it("explains a clearly mismatched key format without storing or sending the key", async () => {
+    const credentialStore = makeCredentialStore();
+    const validateCandidate = vi.fn(async () => []);
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      discoverModelsWithCredential: validateCandidate,
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_SAVE_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+    const result = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini", secret: "sk-ant-api-clearly-not-the-key" },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error.message).toContain("looks like Anthropic");
+    expect(JSON.stringify(result)).not.toContain("sk-ant-api-clearly-not-the-key");
+    expect(validateCandidate).not.toHaveBeenCalled();
+    expect(credentialStore.storeCredential).not.toHaveBeenCalled();
   });
 
   it("rejects credentials for providers without a registered adapter", async () => {
@@ -408,6 +488,90 @@ describe("registerProvidersIpc", () => {
     expect(JSON.stringify(result)).not.toContain("secret");
   });
 
+  it("redacts provider authentication details while explaining invalid credentials", async () => {
+    const credentialStore = makeCredentialStore();
+    credentialStore.getCredentialStatus.mockReturnValue({ configured: true });
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      healthCheck: vi.fn(async () => ({
+        status: "unavailable" as const,
+        error: "401 invalid api key: super-secret",
+      })),
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_VERIFY_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+    const result = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini" },
+    );
+
+    expect(result.data.error).toContain("Authentication failed");
+    expect(JSON.stringify(result)).not.toContain("super-secret");
+  });
+
+  it("discovers account models, caches them briefly, and keeps unknown capabilities unselectable", async () => {
+    const credentialStore = makeCredentialStore();
+    credentialStore.getCredentialStatus.mockReturnValue({ configured: true });
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini", [
+        {
+          modelId: "known-model",
+          displayName: "Known model",
+          capabilities: { textGeneration: true, streaming: true },
+        },
+      ]),
+      discoverModels: vi.fn(async () => [
+        { modelId: "known-model", displayName: "Known model" },
+        { modelId: "new-model", displayName: "New model" },
+      ]),
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_LIST_MODELS,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+
+    const refreshed = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini", refresh: true },
+    );
+    const cached = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini" },
+    );
+
+    expect(refreshed.data.source).toBe("discovered");
+    expect(refreshed.data.models.find((model: any) => model.modelId === "known-model"))
+      .toMatchObject({ accountAvailability: "available", selectable: true });
+    expect(refreshed.data.models.find((model: any) => model.modelId === "new-model"))
+      .toMatchObject({ accountAvailability: "available", selectable: false });
+    expect(cached.data.fetchedAt).toBe(refreshed.data.fetchedAt);
+    expect(provider.discoverModels).toHaveBeenCalledTimes(1);
+  });
+
   it("verify-credential reports not configured when no key stored", async () => {
     const credentialStore = makeCredentialStore();
 
@@ -455,15 +619,22 @@ describe("registerProvidersIpc", () => {
 
   it("set-preferred-model persists the model selection", async () => {
     const settingsRepository = makeSettingsRepository();
+    const credentialStore = makeCredentialStore();
+    credentialStore.getCredentialStatus.mockReturnValue({ configured: true });
     const registry = new CloudProviderRegistry();
-    registry.register(makeProvider("gemini", "Google Gemini", [
-      { modelId: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", capabilities: { textGeneration: true } },
-    ]));
+    registry.register({
+      ...makeProvider("gemini", "Google Gemini", [
+        { modelId: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", capabilities: { textGeneration: true } },
+      ]),
+      discoverModels: vi.fn(async () => [
+        { modelId: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
+      ]),
+    } as unknown as CloudProvider);
 
     const ipcMain = makeIpcMain();
 
     registerProvidersIpc({
-      credentialStore: makeCredentialStore(),
+      credentialStore,
 
       settingsRepository,
 
@@ -478,7 +649,16 @@ describe("registerProvidersIpc", () => {
       ipcMain,
     });
 
-    const handler = handlerMap(ipcMain).get(
+    const handlers = handlerMap(ipcMain);
+    const listModelsHandler = handlers.get(
+      IPC_CHANNELS.PROVIDERS_LIST_MODELS,
+    ) as (event: unknown, request?: unknown) => Promise<unknown>;
+    await listModelsHandler(
+      { sender: makeSender() },
+      { providerId: "gemini", refresh: true },
+    );
+
+    const handler = handlers.get(
       IPC_CHANNELS.PROVIDERS_SET_PREFERRED_MODEL,
     ) as (event: unknown, request?: unknown) => unknown;
 

@@ -58,7 +58,7 @@ export const GEMINI_MODELS: readonly CloudModel[] = Object.freeze([
 
       structuredOutput: true,
 
-      toolCalling: true,
+      toolCalling: false,
     }),
 
     production: true,
@@ -95,7 +95,7 @@ export const GEMINI_MODELS: readonly CloudModel[] = Object.freeze([
 
       structuredOutput: true,
 
-      toolCalling: true,
+      toolCalling: false,
     }),
 
     production: false,

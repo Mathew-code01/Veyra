@@ -53,6 +53,7 @@ import {
   assertCapability,
   createAuthorizationHeaders,
   createStream,
+  discoverOpenAICompatibleModels,
   type CloudProviderDependencies,
 } from "../../CloudProviderSupport";
 
@@ -76,7 +77,7 @@ export class CerebrasProvider implements CloudProvider {
     embeddings: false,
     documentAnalysis: false,
     structuredOutput: true,
-    toolCalling: true,
+    toolCalling: false,
   });
 
   public readonly models: readonly CloudModel[] = CEREBRAS_MODELS;
@@ -141,6 +142,7 @@ export class CerebrasProvider implements CloudProvider {
       );
     }
 
+    this.assertToolCallingUnsupported(request);
     return this.generate(request, options);
   }
 
@@ -285,6 +287,7 @@ export class CerebrasProvider implements CloudProvider {
       );
     }
 
+    this.assertToolCallingUnsupported(request);
     const model = resolveModel(
       this.models,
       request.model,
@@ -563,7 +566,26 @@ export class CerebrasProvider implements CloudProvider {
             : "Cerebras health check failed.",
       };
     }
-  }
+    }
+
+    public async discoverModels(signal?: AbortSignal) {
+      const apiKey = await resolveCredential(this.config, this.credentialResolver);
+      return this.discoverModelsWithCredential(apiKey, signal);
+    }
+
+    public async discoverModelsWithCredential(
+      apiKey: string,
+      signal?: AbortSignal,
+    ) {
+      return discoverOpenAICompatibleModels({
+        baseUrl: this.baseUrl(),
+        apiKey,
+        http: this.http,
+        timeoutMs: this.config.timeoutMs,
+        headers: this.config.headers,
+        signal,
+      });
+    }
 
   // ==========================================================================
   // URL
@@ -615,6 +637,21 @@ export class CerebrasProvider implements CloudProvider {
     }
 
     return content;
+  }
+
+  private assertToolCallingUnsupported(
+    request: Extract<CloudRequest, { type: "text_generation" }>,
+  ): void {
+    if (
+      request.options?.tools?.length ||
+      request.messages.some((message) => message.role === "tool")
+    ) {
+      throw new CloudError(
+        "Tool calling and tool-result messages are not supported by Veyra's Cerebras adapter.",
+        "UNSUPPORTED",
+        { retryable: false, providerId: this.id },
+      );
+    }
   }
 }
 

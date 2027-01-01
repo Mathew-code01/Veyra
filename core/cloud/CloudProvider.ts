@@ -6,7 +6,7 @@
 
 import type { CloudCapabilities } from "./CloudCapabilities";
 
-import type { CloudModel } from "./CloudModel";
+import type { CloudModel, DiscoveredCloudModel } from "./CloudModel";
 
 import type {
   CloudRequest,
@@ -67,4 +67,22 @@ export interface CloudProvider {
    * Check provider availability/authentication.
    */
   healthCheck(signal?: AbortSignal): Promise<CloudHealth>;
+
+  /**
+   * Fetches the models visible to the configured account, when supported.
+   * Discovery metadata does not imply that a model supports every task.
+   */
+  discoverModels?(signal?: AbortSignal): Promise<readonly DiscoveredCloudModel[]>;
+
+  discoverModelsWithCredential?(
+    credential: string,
+    signal?: AbortSignal,
+  ): Promise<readonly DiscoveredCloudModel[]>;
+
+  /**
+   * Accepts a successfully validated catalogue for a newly stored credential.
+   */
+  acceptDiscoveredModels?(
+    models: readonly DiscoveredCloudModel[],
+  ): void;
 }

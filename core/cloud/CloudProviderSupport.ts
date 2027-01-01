@@ -22,7 +22,7 @@
 
 import type { CloudCredentialResolver } from "./CloudCredential";
 
-import type { CloudModel } from "./CloudModel";
+import type { CloudModel, DiscoveredCloudModel } from "./CloudModel";
 
 import type { CloudProviderConfig } from "./CloudProviderConfig";
 
@@ -52,6 +52,65 @@ export interface ResolvedCloudProviderDependencies {
   readonly credentialResolver: CloudCredentialResolver;
 }
 
+export class CredentialBoundModelCache<T> {
+  private fingerprint: string | undefined;
+
+  private expiresAt = 0;
+
+  private value: T | undefined;
+
+  public constructor(private readonly ttlMs = 60_000) {}
+
+  public async get(
+    credential: string,
+    load: () => Promise<T>,
+  ): Promise<T> {
+    const fingerprint = await fingerprintCredential(credential);
+    if (
+      fingerprint &&
+      this.fingerprint === fingerprint &&
+      this.value !== undefined &&
+      this.expiresAt > Date.now()
+    ) {
+      return this.value;
+    }
+
+    const value = await load();
+    if (fingerprint) {
+      this.fingerprint = fingerprint;
+      this.expiresAt = Date.now() + this.ttlMs;
+      this.value = value;
+    }
+    return value;
+  }
+
+  public async set(credential: string, value: T): Promise<void> {
+    const fingerprint = await fingerprintCredential(credential);
+    if (!fingerprint) return;
+    this.fingerprint = fingerprint;
+    this.expiresAt = Date.now() + this.ttlMs;
+    this.value = value;
+  }
+
+  public clear(): void {
+    this.fingerprint = undefined;
+    this.expiresAt = 0;
+    this.value = undefined;
+  }
+}
+
+async function fingerprintCredential(credential: string): Promise<string | undefined> {
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.subtle) return undefined;
+  const digest = await cryptoApi.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(credential),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 // ============================================================================
 // DEPENDENCY RESOLUTION
 // ============================================================================
@@ -74,6 +133,202 @@ export function resolveProviderDependencies(
 
     credentialResolver: dependencies.credentialResolver,
   };
+}
+
+export async function discoverOpenAICompatibleModels(options: {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly http: CloudHttpClient;
+  readonly timeoutMs: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal;
+}): Promise<readonly DiscoveredCloudModel[]> {
+  const payload = await options.http.json<unknown>({
+    url: `${options.baseUrl.replace(/\/+$/, "")}/models`,
+    method: "GET",
+    headers: createAuthorizationHeaders(options.apiKey, options.headers),
+    signal: options.signal,
+    timeoutMs: Math.min(options.timeoutMs, 10_000),
+  });
+  const entries = Array.isArray(payload)
+    ? payload
+    : typeof payload === "object" && payload !== null
+      ? (() => {
+          const data = (payload as Record<string, unknown>).data;
+          const models = (payload as Record<string, unknown>).models;
+          return Array.isArray(data) ? data : Array.isArray(models) ? models : [];
+        })()
+      : [];
+
+  const discovered = new Map<string, DiscoveredCloudModel>();
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      discovered.set(entry, Object.freeze({ modelId: entry, displayName: entry }));
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    const modelId = typeof record.id === "string"
+      ? record.id
+      : typeof record.name === "string"
+        ? record.name
+        : undefined;
+    if (!modelId?.trim()) continue;
+    const displayName =
+      typeof record.display_name === "string"
+        ? record.display_name
+        : typeof record.displayName === "string"
+          ? record.displayName
+          : modelId;
+    const retirementDate =
+      typeof record.shutdown_date === "string" ? record.shutdown_date : undefined;
+    const lifecycle = retirementDate
+      ? Date.parse(retirementDate) <= Date.now()
+        ? "retired"
+        : "deprecated"
+      : undefined;
+    discovered.set(
+      modelId,
+      Object.freeze({
+        modelId,
+        displayName,
+        ...(lifecycle ? { lifecycle } : {}),
+        ...(retirementDate ? { retirementDate } : {}),
+      }),
+    );
+  }
+
+  return Object.freeze([...discovered.values()]);
+}
+
+export async function discoverGeminiModels(options: {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly http: CloudHttpClient;
+  readonly timeoutMs: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal;
+}): Promise<readonly DiscoveredCloudModel[]> {
+  const payload = await options.http.json<unknown>({
+    url: `${options.baseUrl.replace(/\/+$/, "")}/models`,
+    method: "GET",
+    headers: createApiKeyHeaders(options.apiKey, options.headers),
+    signal: options.signal,
+    timeoutMs: Math.min(options.timeoutMs, 10_000),
+  });
+  if (typeof payload !== "object" || payload === null) return Object.freeze([]);
+  const models = (payload as Record<string, unknown>).models;
+  if (!Array.isArray(models)) return Object.freeze([]);
+  const discovered = models.flatMap((entry): DiscoveredCloudModel[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const record = entry as Record<string, unknown>;
+    const methods = record.supportedGenerationMethods;
+    if (Array.isArray(methods) && !methods.includes("generateContent")) return [];
+    const rawName = typeof record.name === "string" ? record.name : undefined;
+    if (!rawName) return [];
+    const modelId = rawName.replace(/^models\//, "");
+    const displayName =
+      typeof record.displayName === "string" ? record.displayName : modelId;
+    return [Object.freeze({ modelId, displayName })];
+  });
+  return Object.freeze(discovered);
+}
+
+export function sanitizeProviderError(
+  error: unknown,
+  providerId: string,
+  modelId?: string,
+): CloudError {
+  const source = error instanceof CloudError ? error : undefined;
+  const sourceMessage = source?.message.toLowerCase() ?? "";
+  const statusCode = source?.statusCode;
+  if (
+    statusCode === 402 ||
+    /quota|billing|payment required|insufficient funds/.test(sourceMessage)
+  ) {
+    return new CloudError(
+      `${providerId} reports a quota or billing restriction. Check the provider API account's billing and usage limits.`,
+      "QUOTA_EXCEEDED",
+      { retryable: false, providerId, statusCode },
+    );
+  }
+  if (statusCode === 401) {
+    return new CloudError(
+      `${providerId} authentication failed. Check that the stored key is current and belongs to this provider.`,
+      "UNAUTHORIZED",
+      { retryable: false, providerId, statusCode },
+    );
+  }
+  if (statusCode === 403) {
+    return new CloudError(
+      `${providerId} denied access. Check API permissions and account access.`,
+      "FORBIDDEN",
+      { retryable: false, providerId, statusCode },
+    );
+  }
+  if (statusCode === 429) {
+    return new CloudError(
+      `${providerId} is rate-limiting this account. Wait briefly before trying again.`,
+      "RATE_LIMITED",
+      { retryable: true, providerId, statusCode },
+    );
+  }
+  if (statusCode === 404 && modelId) {
+    return new CloudError(
+      `Model "${modelId}" was not found by ${providerId}. Refresh models and choose an available model.`,
+      "MODEL_NOT_FOUND",
+      { retryable: false, providerId, statusCode },
+    );
+  }
+  if (
+    /context.{0,20}(length|limit|window)|too many tokens|maximum context/.test(
+      sourceMessage,
+    )
+  ) {
+    return new CloudError(
+      `${providerId} rejected the request because it exceeds this model's context limit. Shorten the supplied conversation and try again.`,
+      "AI_CONTEXT_TOO_LARGE",
+      { retryable: false, providerId, statusCode },
+    );
+  }
+  if (statusCode && statusCode >= 500) {
+    return new CloudError(
+      `${providerId} is temporarily unavailable. Try again later.`,
+      "UNAVAILABLE",
+      { retryable: true, providerId, statusCode },
+    );
+  }
+  if (source?.code === "TIMEOUT") {
+    return new CloudError(`${providerId} request timed out.`, "TIMEOUT", {
+      retryable: true,
+      providerId,
+      statusCode,
+    });
+  }
+  if (source?.code === "ABORTED" || source?.code === "CANCELLED") {
+    return new CloudError("The provider request was cancelled.", source.code, {
+      retryable: false,
+      providerId,
+      statusCode,
+    });
+  }
+  if (source?.code === "NETWORK_ERROR") {
+    return new CloudError(
+      `Could not reach ${providerId}. Check the network connection and try again.`,
+      "NETWORK_ERROR",
+      { retryable: true, providerId },
+    );
+  }
+  return new CloudError(
+    `${providerId} rejected the request. Check the selected model, request limits, and account access.`,
+    source?.code ?? "UNKNOWN_ERROR",
+    {
+      retryable: source?.retryable ?? false,
+      providerId,
+      statusCode,
+      requestId: source?.requestId,
+    },
+  );
 }
 
 // ============================================================================

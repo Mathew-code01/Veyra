@@ -47,6 +47,7 @@ import {
   assertCapability,
   createAuthorizationHeaders,
   createStream,
+  discoverOpenAICompatibleModels,
   type CloudProviderDependencies,
 } from "../../CloudProviderSupport";
 
@@ -73,7 +74,7 @@ export class OpenRouterProvider implements CloudProvider {
     embeddings: false,
     documentAnalysis: false,
     structuredOutput: true,
-    toolCalling: true,
+    toolCalling: false,
   });
 
   public readonly models: readonly CloudModel[] = OPENROUTER_MODELS;
@@ -376,7 +377,26 @@ export class OpenRouterProvider implements CloudProvider {
             : "OpenRouter health check failed.",
       };
     }
-  }
+    }
+
+    public async discoverModels(signal?: AbortSignal) {
+      const apiKey = await resolveCredential(this.config, this.credentialResolver);
+      return this.discoverModelsWithCredential(apiKey, signal);
+    }
+
+    public async discoverModelsWithCredential(
+      apiKey: string,
+      signal?: AbortSignal,
+    ) {
+      return discoverOpenAICompatibleModels({
+        baseUrl: this.baseUrl(),
+        apiKey,
+        http: this.http,
+        timeoutMs: this.config.timeoutMs,
+        headers: this.config.headers,
+        signal,
+      });
+    }
 
   // ==========================================================================
   // HEADERS

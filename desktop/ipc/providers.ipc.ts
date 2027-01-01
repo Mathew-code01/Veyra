@@ -19,6 +19,7 @@ import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import type { AIManager } from "../../core/ai/AIManager";
 
 import type { CloudProvider } from "../../core/cloud/CloudProvider";
+import type { DiscoveredCloudModel } from "../../core/cloud/CloudModel";
 
 import type { CloudExecutionPolicy } from "../../core/cloud/CloudExecutionPolicy";
 
@@ -53,6 +54,20 @@ export interface ModelInfo {
     | "DISABLED";
 
   readonly capabilities: Record<string, boolean>;
+
+  readonly contextWindow?: number;
+
+  readonly maxOutputTokens?: number;
+
+  readonly lifecycle?: "active" | "deprecated" | "retired";
+
+  readonly retirementDate?: string;
+
+  readonly limitations?: readonly string[];
+
+  readonly accountAvailability: "available" | "not_available" | "unknown";
+
+  readonly selectable: boolean;
 }
 
 export interface ProviderStatus {
@@ -89,6 +104,8 @@ export interface ProvidersSaveCredentialResult {
   readonly providerId: string;
 
   readonly configured: boolean;
+
+  readonly validated: boolean;
 }
 
 export interface ProvidersDeleteCredentialResult {
@@ -115,12 +132,20 @@ export interface ProvidersVerifyCredentialResult {
 
 export interface ProvidersListModelsRequest {
   readonly providerId: string;
+
+  readonly refresh?: boolean;
 }
 
 export interface ProvidersListModelsResult {
   readonly providerId: string;
 
   readonly models: readonly ModelInfo[];
+
+  readonly source: "discovered" | "curated_fallback";
+
+  readonly fetchedAt?: number;
+
+  readonly warning?: string;
 }
 
 export interface ProvidersSetPreferredModelRequest {
@@ -150,6 +175,7 @@ export interface RegisterProvidersIpcOptions {
 }
 
 const APP_SETTINGS_PROVIDER_ID = "__execution_mode__";
+const MODEL_CATALOG_TTL_MS = 5 * 60 * 1000;
 
 function assertValidIpcSender(event: IpcMainInvokeEvent): void {
   if (event.sender.isDestroyed()) {
@@ -185,14 +211,55 @@ function assertExecutionMode(value: unknown): AiExecutionMode {
   );
 }
 
-function safeProviderHealthMessage(status: string): string {
+function safeProviderHealthMessage(status: string, providerError?: string): string {
   // Provider error bodies are not trusted: some providers echo request data or
   // diagnostic headers. Keep renderer-visible failures generic and actionable.
   switch (status) {
     case "healthy": return "Provider authentication succeeded.";
-    case "degraded": return "Provider rejected or could not fully validate this key. Check the key and account access.";
-    default: return "Provider could not be reached. Check connectivity and try again.";
+    case "degraded":
+      return "The provider could not fully validate this key. Check the selected provider, key, and account access.";
+    default: {
+      const message = providerError?.toLowerCase() ?? "";
+      if (/401|unauthori[sz]ed|invalid.{0,20}(api )?key|authentication/.test(message)) {
+        return "Authentication failed. Check that this is a key for the selected provider and that it has not expired or been revoked.";
+      }
+      if (/403|forbidden|permission|access denied/.test(message)) {
+        return "The key was recognized, but this account or key lacks permission for the API. Check provider access settings.";
+      }
+      if (/429|rate.?limit|too many requests/.test(message)) {
+        return "The provider is rate-limiting this account. Wait briefly and try again.";
+      }
+      if (/402|billing|quota|payment/.test(message)) {
+        return "The provider reports a billing or quota restriction. Check the API account's billing and usage limits.";
+      }
+      if (/timeout|network|fetch failed|connection/.test(message)) {
+        return "The provider could not be reached. Check connectivity and try again.";
+      }
+      return "Provider verification failed. Check the key and account access, then try again.";
+    }
   }
+
+}
+
+function detectObviousProviderKeyMismatch(
+  providerId: string,
+  secret: string,
+): string | undefined {
+  const normalized = secret.trim();
+  const likelyProvider = normalized.startsWith("sk-ant-")
+    ? "anthropic"
+    : normalized.startsWith("sk-proj-")
+      ? "openai"
+      : normalized.startsWith("AIza")
+        ? "gemini"
+        : undefined;
+  if (!likelyProvider || likelyProvider === providerId) return undefined;
+  const providerNames: Readonly<Record<string, string>> = {
+    anthropic: "Anthropic",
+    openai: "OpenAI",
+    gemini: "Google Gemini",
+  };
+  return `This key format looks like ${providerNames[likelyProvider]} rather than the selected provider. Choose ${providerNames[likelyProvider]} or enter a key for the selected provider. VEYRA will still verify keys with the provider API; formats alone do not prove a key is valid.`;
 }
 
 // ============================================================================
@@ -215,6 +282,82 @@ export function registerProvidersIpc(
   const activeProfileResolver = options.activeProfileResolver;
 
   const ipcMain = options.ipcMain;
+  const modelCatalogCache = new Map<string, {
+    readonly expiresAt: number;
+    readonly fetchedAt: number;
+    readonly models: readonly DiscoveredCloudModel[];
+  }>();
+
+  const catalogCacheKey = (profileId: string, providerId: string) =>
+    `${profileId}:${providerId}`;
+
+  const toModelInfo = (
+    provider: CloudProvider,
+    discovered?: readonly DiscoveredCloudModel[],
+  ): ModelInfo[] => {
+    const discoveredById = new Map(
+      (discovered ?? []).map((model) => [model.modelId, model]),
+    );
+    const discoveredIds = discovered
+      ? new Set(discovered.map((model) => model.modelId))
+      : undefined;
+    const knownIds = new Set((provider.models ?? []).map((model) => model.modelId));
+    const known = (provider.models ?? []).map((model) => {
+      const available = discoveredIds?.has(model.modelId);
+      const discoveredModel = discoveredById.get(model.modelId);
+      const capabilities = discoveredModel?.capabilities ?? model.capabilities;
+      const lifecycle = discoveredModel?.lifecycle ?? model.lifecycle;
+      return {
+        modelId: model.modelId,
+        displayName: model.displayName,
+        classification: "UNKNOWN" as const,
+        capabilities: {
+          text: capabilities?.textGeneration ?? false,
+          streaming: capabilities?.streaming ?? false,
+          vision: capabilities?.vision ?? false,
+          embeddings: capabilities?.embeddings ?? false,
+          structuredOutput: capabilities?.structuredOutput ?? false,
+          toolCalling: capabilities?.toolCalling ?? false,
+        },
+        contextWindow: discoveredModel?.contextWindow ?? model.contextWindow,
+        maxOutputTokens: discoveredModel?.maxOutputTokens ?? model.maxOutputTokens,
+        lifecycle,
+        retirementDate: discoveredModel?.retirementDate,
+        limitations: model.limitations,
+        accountAvailability:
+          available === undefined ? "unknown" as const : available ? "available" as const : "not_available" as const,
+        selectable:
+          available === true &&
+          capabilities?.textGeneration === true &&
+          lifecycle !== "retired",
+      };
+    });
+    const discoveredOnly = (discovered ?? [])
+      .filter((model) => !knownIds.has(model.modelId))
+      .map((model) => ({
+        modelId: model.modelId,
+        displayName: model.displayName,
+        classification: "UNKNOWN" as const,
+        capabilities: {
+          text: model.capabilities?.textGeneration ?? false,
+          streaming: model.capabilities?.streaming ?? false,
+          vision: model.capabilities?.vision ?? false,
+          embeddings: model.capabilities?.embeddings ?? false,
+          structuredOutput: model.capabilities?.structuredOutput ?? false,
+          toolCalling: model.capabilities?.toolCalling ?? false,
+        },
+        contextWindow: model.contextWindow,
+        maxOutputTokens: model.maxOutputTokens,
+        lifecycle: model.lifecycle,
+        retirementDate: model.retirementDate,
+        limitations: undefined,
+        accountAvailability: "available" as const,
+        selectable:
+          model.capabilities?.textGeneration === true &&
+          model.lifecycle !== "retired",
+      }));
+    return [...known, ...discoveredOnly];
+  };
 
   // ------------------------------------------------------------------
   // PROVIDERS_GET_STATUS
@@ -264,24 +407,11 @@ export function registerProvidersIpc(
         provider.id,
       );
 
-      const models: ModelInfo[] = (provider.models ?? []).map((model) => ({
-        modelId: model.modelId,
-
-        displayName: model.displayName,
-
-        classification: "UNKNOWN" as const,
-
-        capabilities: {
-          text: model.capabilities?.textGeneration ?? false,
-
-          streaming: model.capabilities?.streaming ?? false,
-
-          vision: model.capabilities?.vision ?? false,
-
-          embeddings: model.capabilities?.embeddings ?? false,
-
-        },
-      }));
+      const catalog = modelCatalogCache.get(catalogCacheKey(profileId, provider.id));
+      const models = toModelInfo(
+        provider,
+        catalog && catalog.expiresAt > Date.now() ? catalog.models : undefined,
+      );
 
       providers.push({
         providerId: provider.id,
@@ -367,12 +497,42 @@ export function registerProvidersIpc(
     }
 
     const providerId = payload.providerId.trim();
-    if (!cloudRegistry.has(providerId)) {
+    const provider = cloudRegistry.tryGet(providerId);
+    if (!provider) {
       return { success: false, error: new Error("Unsupported provider.") };
+    }
+    if (!provider.discoverModelsWithCredential) {
+      return {
+        success: false,
+        error: new Error("This provider cannot validate a replacement key safely."),
+      };
     }
 
     if (payload.secret.length > 4096 || /[\r\n\0]/.test(payload.secret)) {
       return { success: false, error: new Error("The provider key has an invalid format.") };
+    }
+    const mismatchMessage = detectObviousProviderKeyMismatch(
+      providerId,
+      payload.secret,
+    );
+    if (mismatchMessage) {
+      return { success: false, error: new Error(mismatchMessage) };
+    }
+
+    let discoveredModels: readonly DiscoveredCloudModel[] | undefined;
+    try {
+      discoveredModels = await provider.discoverModelsWithCredential(
+        payload.secret.trim(),
+      );
+    } catch (error) {
+      const providerMessage =
+        error instanceof Error ? error.message : undefined;
+      return {
+        success: false,
+        error: new Error(
+          safeProviderHealthMessage("unavailable", providerMessage),
+        ),
+      };
     }
 
     try {
@@ -383,6 +543,16 @@ export function registerProvidersIpc(
 
         payload.secret.trim(),
       );
+      modelCatalogCache.delete(catalogCacheKey(profileId, providerId));
+      if (discoveredModels) {
+        provider.acceptDiscoveredModels?.(discoveredModels);
+        const fetchedAt = Date.now();
+        modelCatalogCache.set(catalogCacheKey(profileId, providerId), {
+          expiresAt: fetchedAt + MODEL_CATALOG_TTL_MS,
+          fetchedAt,
+          models: discoveredModels,
+        });
+      }
 
       return {
         success: true,
@@ -391,6 +561,8 @@ export function registerProvidersIpc(
           providerId,
 
           configured: true,
+
+          validated: discoveredModels !== undefined,
         },
       };
     } catch (error) {
@@ -452,6 +624,8 @@ export function registerProvidersIpc(
 
       payload.providerId.trim(),
     );
+    cloudRegistry.tryGet(payload.providerId.trim())?.acceptDiscoveredModels?.([]);
+    modelCatalogCache.delete(catalogCacheKey(profileId, payload.providerId.trim()));
 
     return {
       success: true,
@@ -563,7 +737,7 @@ export function registerProvidersIpc(
 
           latencyMs: health.latencyMs,
 
-          error: safeProviderHealthMessage(health.status),
+          error: safeProviderHealthMessage(health.status, health.error),
         },
       };
     } catch (error) {
@@ -623,34 +797,74 @@ export function registerProvidersIpc(
       };
     }
 
-    return {
-      success: true,
+    const profileId = activeProfileResolver.getActiveProfile();
+    const cached = profileId
+      ? modelCatalogCache.get(catalogCacheKey(profileId, providerId))
+      : undefined;
+    if (!payload.refresh && cached && cached.expiresAt > Date.now()) {
+      return {
+        success: true,
+        data: {
+          providerId,
+          models: Object.freeze(toModelInfo(provider, cached.models)),
+          source: "discovered",
+          fetchedAt: cached.fetchedAt,
+        },
+      };
+    }
 
-      data: {
-        providerId,
+    if (!profileId || !credentialStore.getCredentialStatus(profileId, providerId).configured) {
+      return {
+        success: true,
+        data: {
+          providerId,
+          models: Object.freeze(toModelInfo(provider)),
+          source: "curated_fallback",
+          warning: "Add and verify this provider's key to discover models available to the account.",
+        },
+      };
+    }
 
-        models: Object.freeze(
-          (provider.models ?? []).map((model) => ({
-            modelId: model.modelId,
+    if (!provider.discoverModels) {
+      return {
+        success: true,
+        data: {
+          providerId,
+          models: Object.freeze(toModelInfo(provider)),
+          source: "curated_fallback",
+          warning: "This provider does not expose model discovery; its curated catalogue is shown.",
+        },
+      };
+    }
 
-            displayName: model.displayName,
-
-            classification: "UNKNOWN" as const,
-
-            capabilities: {
-              text: model.capabilities?.textGeneration ?? false,
-
-              streaming: model.capabilities?.streaming ?? false,
-
-              vision: model.capabilities?.vision ?? false,
-
-              embeddings: model.capabilities?.embeddings ?? false,
-
-            },
-          })),
-        ),
-      },
-    };
+    try {
+      const discovered = await provider.discoverModels();
+      const fetchedAt = Date.now();
+      modelCatalogCache.set(catalogCacheKey(profileId, providerId), {
+        expiresAt: fetchedAt + MODEL_CATALOG_TTL_MS,
+        fetchedAt,
+        models: discovered,
+      });
+      return {
+        success: true,
+        data: {
+          providerId,
+          models: Object.freeze(toModelInfo(provider, discovered)),
+          source: "discovered",
+          fetchedAt,
+        },
+      };
+    } catch {
+      return {
+        success: true,
+        data: {
+          providerId,
+          models: Object.freeze(toModelInfo(provider)),
+          source: "curated_fallback",
+          warning: "Model discovery failed. The curated catalogue is shown; account availability is unknown.",
+        },
+      };
+    }
   };
 
   // ------------------------------------------------------------------
@@ -699,8 +913,18 @@ export function registerProvidersIpc(
     if (!provider) {
       return { success: false, error: new Error("Unsupported provider.") };
     }
-    if (!(provider.models ?? []).some((model) => model.modelId === payload.modelId.trim())) {
-      return { success: false, error: new Error("The selected model is not in this provider's supported catalogue.") };
+    const activeProfileId = activeProfileResolver.getActiveProfile();
+    const cached = activeProfileId
+      ? modelCatalogCache.get(catalogCacheKey(activeProfileId, payload.providerId.trim()))
+      : undefined;
+    if (!cached || cached.expiresAt <= Date.now()) {
+      return { success: false, error: new Error("Refresh this provider's model list before saving a selection.") };
+    }
+    if (
+      !(provider.models ?? []).some((model) => model.modelId === payload.modelId.trim()) ||
+      !cached.models.some((model) => model.modelId === payload.modelId.trim())
+    ) {
+      return { success: false, error: new Error("This model is not currently available and supported by the selected provider.") };
     }
 
     const existing = settingsRepository.get(

@@ -51,6 +51,7 @@ import {
   assertCapability,
   createApiKeyHeaders,
   createStream,
+  discoverGeminiModels,
   type CloudProviderDependencies,
 } from "../../CloudProviderSupport";
 
@@ -87,7 +88,7 @@ export class GeminiProvider implements CloudProvider {
     embeddings: false,
     documentAnalysis: true,
     structuredOutput: true,
-    toolCalling: true,
+    toolCalling: false,
   });
 
   public readonly models: readonly CloudModel[] = GEMINI_MODELS;
@@ -498,7 +499,26 @@ export class GeminiProvider implements CloudProvider {
             : "Gemini health check failed.",
       };
     }
-  }
+    }
+
+    public async discoverModels(signal?: AbortSignal) {
+      const apiKey = await resolveCredential(this.config, this.credentialResolver);
+      return this.discoverModelsWithCredential(apiKey, signal);
+    }
+
+    public async discoverModelsWithCredential(
+      apiKey: string,
+      signal?: AbortSignal,
+    ) {
+      return discoverGeminiModels({
+        baseUrl: this.baseUrl(),
+        apiKey,
+        http: this.http,
+        timeoutMs: this.config.timeoutMs,
+        headers: this.config.headers,
+        signal,
+      });
+    }
 
   // ==========================================================================
   // REQUEST BODY

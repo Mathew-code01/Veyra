@@ -47,7 +47,7 @@ export const CEREBRAS_MODELS: readonly CloudModel[] = Object.freeze([
 
       structuredOutput: true,
 
-      toolCalling: true,
+      toolCalling: false,
     }),
 
     production: true,

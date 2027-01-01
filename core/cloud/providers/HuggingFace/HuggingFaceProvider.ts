@@ -47,6 +47,7 @@ import {
   assertCapability,
   createAuthorizationHeaders,
   createStream,
+  discoverOpenAICompatibleModels,
   type CloudProviderDependencies,
 } from "../../CloudProviderSupport";
 
@@ -627,7 +628,26 @@ export class HuggingFaceProvider implements CloudProvider {
             : "Hugging Face health check failed.",
       };
     }
-  }
+    }
+
+    public async discoverModels(signal?: AbortSignal) {
+      const apiKey = await resolveCredential(this.config, this.credentialResolver);
+      return this.discoverModelsWithCredential(apiKey, signal);
+    }
+
+    public async discoverModelsWithCredential(
+      apiKey: string,
+      signal?: AbortSignal,
+    ) {
+      return discoverOpenAICompatibleModels({
+        baseUrl: this.baseUrl(),
+        apiKey,
+        http: this.http,
+        timeoutMs: this.config.timeoutMs,
+        headers: this.config.headers,
+        signal,
+      });
+    }
 }
 
 // ============================================================================
