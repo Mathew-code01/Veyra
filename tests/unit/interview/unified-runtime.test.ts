@@ -154,6 +154,64 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     });
   });
 
+  it("includes the question-specific answer plan in AI guidance without treating it as candidate evidence", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+
+    const prompts: Array<{ system: string; user: string }> = [];
+    const aiManager = makeMockAiManager({
+      generate: async (_provider, request) => {
+        prompts.push({
+          system: request.messages[0].content,
+          user: request.messages[1].content,
+        });
+        return {
+          type: "text_generation",
+          text: "Use the suggested structure and stay grounded.",
+          metadata: { provider: "mock", model: "mock-model", requestId: request.requestId, latencyMs: 5 },
+        };
+      },
+    });
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager,
+      resolveProfileId: () => "profile-1",
+      retrieveCandidateContext: async () => [],
+    });
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      mode: "practice",
+      targetRole: "Software Engineer",
+    });
+    await runtime.startSession(session.sessionId);
+
+    await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Tell me about a time you had a serious disagreement with a coworker. How did you resolve it?",
+      source: "typed",
+      generateAI: true,
+    });
+    await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Can you explain how database indexes work?",
+      source: "typed",
+      generateAI: true,
+    });
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0].user).toContain("Framework: STAR_L");
+    expect(prompts[0].user).toContain("Situation:");
+    expect(prompts[1].user).toContain("Framework: TET");
+    expect(prompts[1].user).toContain("Technical Explanation:");
+    for (const prompt of prompts) {
+      expect(prompt.system).toContain("attribute experience to the candidate only when supported");
+      expect(prompt.user).toContain("Candidate evidence:\n(none provided)");
+    }
+  });
+
   it("supports pause, resume, cancellation and enforces profile isolation", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");

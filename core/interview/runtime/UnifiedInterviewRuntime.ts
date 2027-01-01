@@ -14,6 +14,7 @@ import type { AnswerRepository } from "../../../database/repositories/answerRepo
 import type { MemoryRepository } from "../../../database/repositories/memoryRepository";
 import type { PracticeSessionReport, SessionMode, SessionStatus } from "../../../database/schema/sessions";
 import type {
+  AnswerPlan,
   AnswerEvaluation,
   CommunicationFeedback,
   FollowUpQuestion,
@@ -290,6 +291,7 @@ export class UnifiedInterviewRuntime {
       intelligence,
       domain,
       understanding,
+      plan,
       evidence,
       generateAI: input.generateAI === true,
       provider: input.aiProvider,
@@ -593,6 +595,7 @@ export class UnifiedInterviewRuntime {
     readonly intelligence: { analysis: InterviewAnalysis; aiRequest?: AIRequest; prompt?: unknown; context?: { text?: string } };
     readonly domain: InterviewDomainClassification;
     readonly understanding: QuestionUnderstanding;
+    readonly plan: AnswerPlan;
     readonly evidence: readonly InterviewRuntimeEvidence[];
     readonly generateAI: boolean;
     readonly provider?: string;
@@ -613,7 +616,7 @@ export class UnifiedInterviewRuntime {
       messages: [
         {
           role: "system",
-          content: "You are Veyra, an interview assistant. Ground guidance in provided candidate evidence. Do not invent candidate experience or facts. State uncertainty and missing evidence clearly.",
+          content: "You are Veyra, an interview assistant. Follow the supplied answer plan as a structure, not as candidate facts. Use general knowledge for technical explanations and hypothetical problem-solving, but attribute experience to the candidate only when supported by the provided candidate evidence. Never invent their history, achievements, metrics, technologies, or qualifications. State uncertainty and missing evidence clearly.",
         },
         {
           role: "user",
@@ -622,6 +625,13 @@ export class UnifiedInterviewRuntime {
             `Domain: ${input.domain.primaryDomain}`,
             `Intent: ${input.understanding.coreIntent}`,
             `Competencies: ${input.understanding.assessedCompetencies.join(", ") || "unknown"}`,
+            [
+              `Framework: ${input.plan.framework}`,
+              `Target outcome: ${input.plan.targetOutcome}`,
+              "Suggested response sequence:",
+              ...input.plan.steps.slice(0, 6).map((step, index) => `${index + 1}. ${step.phase}: ${step.instruction}`),
+              `Cautions: ${input.plan.cautions.join("; ") || "None"}`,
+            ].join("\n"),
             `Candidate evidence:\n${evidenceText || "(none provided)"}`,
           ].join("\n\n"),
         },
