@@ -212,6 +212,61 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     }
   });
 
+  it("restores role and interview type metadata without sending the full job description", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+
+    let prompt = "";
+    const aiManager = makeMockAiManager({
+      generate: async (_provider, request) => {
+        prompt = request.messages[1].content;
+        return {
+          type: "text_generation",
+          text: "Use the role context and answer plan.",
+          metadata: { provider: "mock", model: "mock-model", requestId: request.requestId, latencyMs: 5 },
+        };
+      },
+    });
+    const sessionRepository = new SessionRepository();
+    const setupRuntime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository,
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      resolveProfileId: () => "profile-1",
+    });
+    const session = await setupRuntime.createSession({
+      profileId: "profile-1",
+      mode: "practice",
+      interviewType: "system_design",
+      targetRole: "Principal Platform Engineer",
+      domain: "software_engineering",
+      jobDescription: "PRIVATE_JOB_DESCRIPTION_SENTINEL",
+    });
+    await setupRuntime.startSession(session.sessionId);
+
+    const generationRuntime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager,
+      resolveProfileId: () => "profile-1",
+      retrieveCandidateContext: async () => [],
+    });
+    await generationRuntime.processQuestion({
+      sessionId: session.sessionId,
+      text: "How would you design a resilient event processing system?",
+      source: "typed",
+      generateAI: true,
+    });
+
+    expect(prompt).toContain(
+      'Interview session metadata (not candidate evidence): {"interviewType":"system_design","targetRole":"Principal Platform Engineer","domain":"software_engineering"}',
+    );
+    expect(prompt).not.toContain("PRIVATE_JOB_DESCRIPTION_SENTINEL");
+  });
+
   it("uses only bounded recent answers from the same session for interview continuity", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");
