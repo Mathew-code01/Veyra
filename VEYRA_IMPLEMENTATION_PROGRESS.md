@@ -377,3 +377,43 @@ Branch: `feat/desktop-premium-experience`, stacked on
   346/351; the two failures were the other agent's untracked generated
   `build/icons/` assets and a flaky practice-session temp-DB cleanup, not
   changes in this pass. The same suite passes 351/351 in the main worktree.
+
+## Desktop continuation — question-matched candidate evidence (2027-01-01)
+
+This dated addendum supersedes older branch/worktree snapshots above. The
+following local repository states were checked during this continuation:
+
+| Product | Branch / HEAD | Working-tree and upstream state |
+| --- | --- | --- |
+| Desktop | `feat/desktop-premium-experience` / `f6e16aa49f0a7550cec9e500739ac40f2a44b6a8` | Ahead 4 of its upstream; unrelated existing modified and untracked work remains untouched. |
+| Website | `review/homepage-interview-demo` / `2abf7b288bfd803fbb0aac6f50ffbe33945cd835` | Ahead 1 / behind 5 of `origin/feat/homepage-premium-refinement`; existing modified and untracked work remains untouched. |
+| Platform | `fix/device-register-runtime` / `afe86a8797a9a5c1cb2c5fbe3dc5af0ab9de0ed8` | Clean; ahead 1 of its upstream. |
+| Veyra docs | `docs/release-distribution-status` / `d62f2fd8a9f79d6bee5bbafa1108ae0540163a72` | Clean before this roadmap update; synchronized with its upstream. |
+
+### Interview-context implementation
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Desktop commit `f6e16aa` adds deterministic question-matched candidate
+  evidence selection for interview preparation and the live runtime.
+- Selected records retain verification/confidence labels and provenance IDs;
+  unrelated records are excluded. Candidate retrieval failures are surfaced
+  as `CONTEXT_LOOKUP_FAILED` rather than silently producing ungrounded output.
+- Selection is lexical, bounded (six records by default, at most eight), and
+  not semantic. Paraphrases may be missed; semantic retrieval and packaged
+  live-interview verification remain outstanding.
+- Focused serial verification passed: 4 test files / 14 tests. Desktop
+  typecheck, changed-file ESLint, Electron build, and `git diff --check` passed.
+- This change has no Website or Platform dependency. No push, merge, release,
+  deployment, or live-data change was performed.
+
+### Other outstanding state
+
+- Original Download-page refinement files remain **BLOCKED — awaiting user
+  upload**. Do not replace the current page with a recreation before the
+  originals are inspected and an integration plan is approved.
+- The Website's existing changes and its one-ahead/five-behind branch state
+  were preserved; they were not reconciled or deployed in this Desktop cycle.
+- Next implementation increment: pass the existing interview-specific answer
+  plan into AI guidance so behavioural, coding, system-design, and case
+  questions receive appropriate structures without inventing candidate facts.
