@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { ReleaseNotes } from "@/components/updates/ReleaseNotes";
 
 const panel =
   "rounded-xl border border-[#E2E5EF] bg-white p-5 shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)]";
@@ -24,7 +25,7 @@ export function UpdatesSettings() {
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [progressDetails, setProgressDetails] = useState("");
-  const [status, setStatus] = useState<"up-to-date" | "available" | "downloading" | "downloaded" | "installing" | "error">("up-to-date");
+  const [status, setStatus] = useState<"up-to-date" | "available" | "downloading" | "downloaded" | "installing" | "installed" | "error">("up-to-date");
   const [installQueued, setInstallQueued] = useState(false);
   const [lastChecked, setLastChecked] = useState("Never");
   const [platformName, setPlatformName] = useState("Windows (x64)");
@@ -70,12 +71,19 @@ export function UpdatesSettings() {
         if (window.veyra?.updater?.getStatus) {
           const result = await window.veyra.updater.getStatus();
           if (active && result) {
+            if (result.state === "installed") {
+              setCurrentVersion(result.currentVersion);
+              setLatestVersion(result.currentVersion);
+              setStatus("installed");
+            }
             if (result.latestVersion && result.latestVersion !== result.currentVersion) {
               setLatestVersion(result.latestVersion);
+              setReleaseNotes(result.releaseNotes ?? "");
               if (result.state === "available") {
                 setStatus("available");
               } else if (result.state === "downloaded") {
                 setStatus("downloaded");
+                setError(result.error ?? "");
               } else if (result.state === "downloading") {
                 setStatus("downloading");
                 setDownloading(true);
@@ -92,6 +100,7 @@ export function UpdatesSettings() {
             }
             setChannel(result.channel);
             setAutoCheck(result.autoCheck);
+            setInstallQueued(result.installOnQuit === true);
             setMinimumSupportedVersion(result.minimumSupportedVersion ?? "");
             setUpdateRequired(result.updateRequired === true);
             setUpdatesSupported(result.supported !== false);
@@ -127,12 +136,16 @@ export function UpdatesSettings() {
           if (active) {
             if (nextStatus.latestVersion && nextStatus.latestVersion !== nextStatus.currentVersion) {
               setLatestVersion(nextStatus.latestVersion);
-              setReleaseNotes("");
+              if (nextStatus.releaseNotes !== undefined) {
+                setReleaseNotes(nextStatus.releaseNotes);
+              }
             } else if (!nextStatus.latestVersion) {
               setLatestVersion("");
+              setReleaseNotes("");
             }
             setChannel(nextStatus.channel);
             setAutoCheck(nextStatus.autoCheck);
+            setInstallQueued(nextStatus.installOnQuit === true);
             setMinimumSupportedVersion(nextStatus.minimumSupportedVersion ?? "");
             setUpdateRequired(nextStatus.updateRequired === true);
             setUpdatesSupported(nextStatus.supported !== false);
@@ -158,6 +171,12 @@ export function UpdatesSettings() {
             } else if (nextStatus.state === "installing") {
               setDownloading(false);
               setStatus("installing");
+            } else if (nextStatus.state === "installed") {
+              setDownloading(false);
+              setInstallQueued(false);
+              setCurrentVersion(nextStatus.currentVersion);
+              setLatestVersion(nextStatus.currentVersion);
+              setStatus("installed");
             } else if (nextStatus.state === "error") {
               setDownloading(false);
               setStatus("error");
@@ -206,7 +225,7 @@ export function UpdatesSettings() {
             setReleaseNotes(result.data.releaseNotes ?? "");
             setMinimumSupportedVersion(result.data.minimumSupportedVersion ?? "");
             setUpdateRequired(result.data.updateRequired === true);
-            setStatus("available");
+            setStatus(result.data.downloaded ? "downloaded" : "available");
           } else {
             setStatus("up-to-date");
             setLatestVersion("");
@@ -388,6 +407,13 @@ export function UpdatesSettings() {
           </div>
         )}
 
+        {status === "installed" && (
+          <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3 text-xs text-emerald-900" role="status">
+            <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
+            <span>VEYRA restarted on version {currentVersion}; the update is installed.</span>
+          </div>
+        )}
+
         {/* Update Available */}
         {(status === "available" || status === "downloaded") && latestVersion && (
           <div className="mt-4 rounded-lg border border-indigo-100 bg-[#F8F7FF] p-4">
@@ -399,10 +425,9 @@ export function UpdatesSettings() {
                     Update available: v{latestVersion}
                   </h4>
                 </div>
-                {releaseNotes && (
-                  <p className="mt-2 text-xs text-[#4E5A7E] leading-relaxed">
-                    {releaseNotes}
-                  </p>
+                <div className="mt-2"><ReleaseNotes markdown={releaseNotes} /></div>
+                {status === "downloaded" && error && (
+                  <p className="mt-2 text-xs text-amber-800" role="status">{error}</p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">

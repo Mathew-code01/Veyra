@@ -34,12 +34,15 @@ export const IPC_CHANNELS = Object.freeze({
   // --------------------------------------------------------------------------
 
   PLATFORM_GET_STATE: "platform:get-state",
+  PLATFORM_GET_COMPATIBILITY: "platform:get-compatibility",
   PLATFORM_SIGN_IN: "platform:sign-in",
   PLATFORM_SIGN_OUT: "platform:sign-out",
   PLATFORM_REGISTER_DEVICE: "platform:register-device",
   PLATFORM_REFRESH_ACCOUNT: "platform:refresh-account",
   PLATFORM_BROWSER_SIGN_IN: "platform:browser-sign-in",
   PLATFORM_CANCEL_BROWSER_SIGN_IN: "platform:cancel-browser-sign-in",
+  PLATFORM_GET_BROWSER_SIGN_IN_STATUS: "platform:get-browser-sign-in-status",
+  PLATFORM_BROWSER_SIGN_IN_STATUS: "platform:browser-sign-in-status",
   PLATFORM_UPDATE_PROFILE: "platform:update-profile",
   PLATFORM_SET_AI_MODES: "platform:set-ai-modes",
   PLATFORM_OPEN_WEBSITE: "platform:open-website",

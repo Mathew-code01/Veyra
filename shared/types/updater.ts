@@ -13,6 +13,7 @@ export interface UpdaterCheckResult {
   readonly success: boolean;
   readonly data?: {
     readonly hasUpdate: boolean;
+    readonly downloaded?: boolean;
     readonly latestVersion: string;
     readonly currentVersion: string;
     readonly releaseNotes?: string;
@@ -57,6 +58,7 @@ export interface UpdaterStatus {
     | "error";
   readonly currentVersion: string;
   readonly latestVersion?: string;
+  readonly releaseNotes?: string;
   readonly channel: "stable" | "beta";
   readonly autoCheck: boolean;
   readonly supported?: boolean;
@@ -68,6 +70,8 @@ export interface UpdaterStatus {
   readonly minimumSupportedVersion?: string;
   /** True when this installation must update before starting new sessions. */
   readonly updateRequired?: boolean;
+  /** True when a downloaded update is queued for the next normal app quit. */
+  readonly installOnQuit?: boolean;
 }
 
 /**

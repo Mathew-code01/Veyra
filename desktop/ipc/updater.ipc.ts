@@ -7,7 +7,7 @@
 // ============================================================================
 
 import { autoUpdater, type UpdateInfo, type ProgressInfo } from "electron-updater";
-import { ipcMain, type IpcMain, type IpcMainInvokeEvent, app, type BrowserWindow, dialog } from "electron";
+import { ipcMain, type IpcMain, type IpcMainInvokeEvent, app, type BrowserWindow } from "electron";
 import Store from "electron-store";
 import { compareReleaseVersions, isSupportedReleaseVersion } from "../services/update-policy";
 
@@ -105,10 +105,10 @@ interface UpdaterState {
   progress?: UpdaterProgressPayload;
   channel: UpdateChannel;
   autoCheck: boolean;
-  notifyOnUpdate: boolean;
   minimumSupportedVersion?: string;
   updateRequired: boolean;
   lastChecked?: string;
+  installOnQuit: boolean;
 }
 
 type UpdateInfoWithPolicy = UpdateInfo & {
@@ -139,20 +139,11 @@ export interface UpdaterStoreLike {
   set(key: string, value: unknown): void;
 }
 
-export interface UpdaterDialogLike {
-  showMessageBox: ((
-    browserWindow: BrowserWindow,
-    options: Electron.MessageBoxOptions,
-  ) => Promise<Electron.MessageBoxReturnValue>) &
-    ((options: Electron.MessageBoxOptions) => Promise<Electron.MessageBoxReturnValue>);
-}
-
 export interface RegisterUpdaterIpcOptions {
   readonly mainWindow?: BrowserWindow | null | (() => BrowserWindow | null);
   readonly ipcMain?: IpcMain;
   readonly updater?: UpdaterLike;
   readonly settingsStore?: UpdaterStoreLike;
-  readonly dialog?: UpdaterDialogLike;
   readonly appVersion?: string;
   readonly isPackaged?: boolean;
   readonly platform?: NodeJS.Platform;
@@ -160,6 +151,7 @@ export interface RegisterUpdaterIpcOptions {
   readonly isSessionActive?: () => boolean;
   readonly startupDelayMs?: number;
   readonly checkIntervalMs?: number;
+  readonly checkTimeoutMs?: number;
 }
 
 function assertValidIpcSender(event: IpcMainInvokeEvent, expectedWindow?: BrowserWindow | null): void {
@@ -190,6 +182,7 @@ function toStatusSnapshot(
     state: state.state,
     currentVersion,
     latestVersion: state.latestVersion,
+    releaseNotes: state.releaseNotes,
     channel: state.channel,
     autoCheck: state.autoCheck,
     supported: support.supported,
@@ -199,6 +192,7 @@ function toStatusSnapshot(
     progress: state.progress,
     minimumSupportedVersion: state.minimumSupportedVersion,
     updateRequired: state.updateRequired,
+    installOnQuit: state.installOnQuit,
   };
 }
 
@@ -227,7 +221,6 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   const env = options.env ?? process.env;
   const support = getUpdaterPlatformSupport(platform, env);
   const updater = options.updater ?? (autoUpdater as unknown as UpdaterLike);
-  const dialogApi = options.dialog ?? dialog;
   const updaterSettings: UpdaterStoreLike =
     options.settingsStore ??
     (new Store<{ channel: UpdateChannel; autoCheck: boolean }>({ name: "updater-settings" }) as unknown as UpdaterStoreLike);
@@ -241,13 +234,61 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     state: "idle",
     channel: initialChannel === "beta" ? "beta" : "stable",
     autoCheck: updaterSettings.get<boolean>("autoCheck", true) !== false,
-    notifyOnUpdate: true,
+    installOnQuit: updaterSettings.get<boolean>("installOnQuit", false),
     minimumSupportedVersion: (() => {
       const saved = updaterSettings.get<string | null>("minimumSupportedVersion", null);
       return isSupportedReleaseVersion(saved) ? saved : undefined;
     })(),
     updateRequired: false,
   };
+  const storedDownloadVersion = updaterSettings.get<string | null>("downloadedVersion", null);
+  const storedDownloadChannel = updaterSettings.get<UpdateChannel | null>("downloadedChannel", null);
+  const storedInstallVersion = updaterSettings.get<string | null>("installingVersion", null);
+  const storedLastInstalledVersion = updaterSettings.get<string | null>("lastInstalledVersion", null);
+  const storedLastChecked = updaterSettings.get<string | null>("lastCheckedAt", null);
+  const storedLastCheckedChannel = updaterSettings.get<UpdateChannel | null>("lastCheckedChannel", null);
+  const storedLatestVersion = updaterSettings.get<string | null>("latestVersion", null);
+  const storedReleaseNotes = updaterSettings.get<string | null>("releaseNotes", null);
+  if (storedLastChecked && Number.isFinite(Date.parse(storedLastChecked))) {
+    state.lastChecked = storedLastChecked;
+  }
+  if (storedInstallVersion && storedInstallVersion === currentVersion) {
+    state.state = "installed";
+    state.latestVersion = currentVersion;
+    updaterSettings.set("lastInstalledVersion", currentVersion);
+    updaterSettings.set("installingVersion", null);
+    updaterSettings.set("downloadedVersion", null);
+    updaterSettings.set("downloadedChannel", null);
+    updaterSettings.set("installOnQuit", false);
+    state.installOnQuit = false;
+  } else if (
+    storedDownloadVersion &&
+    isSupportedReleaseVersion(storedDownloadVersion) &&
+    (!storedDownloadChannel || storedDownloadChannel === state.channel)
+  ) {
+    state.state = "downloaded";
+    state.latestVersion = storedDownloadVersion;
+    state.error = storedInstallVersion
+      ? "The previous installation did not complete. The downloaded update is still available; try restarting again."
+      : undefined;
+  } else if (
+    storedLatestVersion &&
+    isSupportedReleaseVersion(storedLatestVersion) &&
+    compareReleaseVersions(storedLatestVersion, currentVersion) > 0 &&
+    storedLastCheckedChannel === state.channel
+  ) {
+    state.state = "available";
+    state.latestVersion = storedLatestVersion;
+    state.releaseNotes = storedReleaseNotes ?? undefined;
+  } else if (storedLastInstalledVersion && storedLastInstalledVersion === currentVersion) {
+    state.state = "installed";
+    state.latestVersion = currentVersion;
+  } else {
+    updaterSettings.set("downloadedVersion", null);
+    updaterSettings.set("downloadedChannel", null);
+    updaterSettings.set("installOnQuit", false);
+    state.installOnQuit = false;
+  }
   state.updateRequired = state.minimumSupportedVersion
     ? compareReleaseVersions(currentVersion, state.minimumSupportedVersion) < 0
     : false;
@@ -268,7 +309,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   }
 
   updater.autoDownload = false;
-  updater.autoInstallOnAppQuit = false;
+  updater.autoInstallOnAppQuit = state.installOnQuit;
   updater.allowDowngrade = false;
   updater.allowPrerelease = state.channel === "beta";
   updater.allowDowngrade = false;
@@ -288,7 +329,13 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     }
   };
 
-  const performUpdateCheck = async (): Promise<UpdaterCheckResult> => {
+  let activeCheck: Promise<{ isUpdateAvailable?: boolean; updateInfo: UpdateInfo } | null> | undefined;
+  let activeCheckTimedOut = false;
+  let providerCheckCompleted = false;
+  let providerHasUpdateInfo = false;
+  let downloadedUpdateReady = false;
+
+  const performUpdateCheck = async (force = false): Promise<UpdaterCheckResult> => {
     if (!support.supported) {
       return { success: false, error: support.unsupportedReason };
     }
@@ -298,8 +345,50 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       emitState();
       return { success: false, error: feedConfigurationError };
     }
+    if (state.state === "downloaded" && state.latestVersion && providerCheckCompleted) {
+      return {
+        success: true,
+        data: {
+          hasUpdate: true,
+          downloaded: true,
+          latestVersion: state.latestVersion,
+          currentVersion,
+          releaseNotes: state.releaseNotes,
+          minimumSupportedVersion: state.minimumSupportedVersion,
+          updateRequired: state.updateRequired,
+        },
+      };
+    }
+    if (activeCheck) {
+      return {
+        success: false,
+        error: activeCheckTimedOut
+          ? "The previous update check is still finishing. Please retry shortly."
+          : "An update check is already in progress.",
+      };
+    }
     if (state.state === "checking" || state.state === "downloading" || state.state === "installing") {
       return { success: false, error: "Update operation already in progress." };
+    }
+    const checkedAt = state.lastChecked ? Date.parse(state.lastChecked) : Number.NaN;
+    if (
+      !force &&
+      providerCheckCompleted &&
+      Number.isFinite(checkedAt) &&
+      Date.now() - checkedAt < checkIntervalMs &&
+      updaterSettings.get<string | null>("lastCheckedChannel", null) === state.channel
+    ) {
+      return {
+        success: true,
+        data: {
+          hasUpdate: state.state === "available" && Boolean(state.latestVersion),
+          latestVersion: state.latestVersion ?? currentVersion,
+          currentVersion,
+          releaseNotes: state.releaseNotes,
+          minimumSupportedVersion: state.minimumSupportedVersion,
+          updateRequired: state.updateRequired,
+        },
+      };
     }
 
     state.state = "checking";
@@ -307,7 +396,30 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     emitState();
 
     try {
-      const result = await updater.checkForUpdates();
+      const checkPromise = updater.checkForUpdates();
+      activeCheck = checkPromise;
+      activeCheckTimedOut = false;
+      void checkPromise.finally(() => {
+        if (activeCheck === checkPromise) {
+          activeCheck = undefined;
+          activeCheckTimedOut = false;
+        }
+      }).catch(() => undefined);
+      let checkTimer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        checkTimer = setTimeout(() => {
+          activeCheckTimedOut = true;
+          reject(new Error("Update check timed out."));
+        }, options.checkTimeoutMs ?? 30_000);
+      });
+      let result: Awaited<typeof checkPromise>;
+      try {
+        result = await Promise.race([checkPromise, timeout]);
+      } finally {
+        if (checkTimer) clearTimeout(checkTimer);
+      }
+      providerCheckCompleted = true;
+      providerHasUpdateInfo = result?.isUpdateAvailable === true;
 
       if (result?.isUpdateAvailable && result.updateInfo.version && result.updateInfo.version !== currentVersion) {
         if (!isSupportedReleaseVersion(result.updateInfo.version)) {
@@ -334,6 +446,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         state.latestVersion = result.updateInfo.version;
         state.releaseNotes = notes;
         state.lastChecked = new Date().toISOString();
+        updaterSettings.set("lastCheckedAt", state.lastChecked);
+        updaterSettings.set("lastCheckedChannel", state.channel);
+        updaterSettings.set("latestVersion", state.latestVersion);
+        updaterSettings.set("releaseNotes", state.releaseNotes ?? null);
         emitState();
 
         return {
@@ -357,6 +473,16 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       state.releaseNotes = undefined;
       state.progress = undefined;
       state.lastChecked = new Date().toISOString();
+      updaterSettings.set("lastCheckedAt", state.lastChecked);
+      updaterSettings.set("lastCheckedChannel", state.channel);
+      updaterSettings.set("latestVersion", null);
+      updaterSettings.set("releaseNotes", null);
+      providerCheckCompleted = false;
+      providerHasUpdateInfo = false;
+      downloadedUpdateReady = false;
+      updaterSettings.set("downloadedVersion", null);
+      updaterSettings.set("downloadedChannel", null);
+      downloadedUpdateReady = false;
       emitState();
 
       return {
@@ -382,6 +508,15 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     if (!support.supported) {
       return { success: false, error: support.unsupportedReason };
     }
+    if (state.state === "downloaded" && state.latestVersion && downloadedUpdateReady) {
+      return { success: true };
+    }
+    if (!providerHasUpdateInfo) {
+      const check = await performUpdateCheck(true);
+      if (!check.success || !check.data?.hasUpdate) {
+        return { success: false, error: check.error ?? "No update is currently available to download." };
+      }
+    }
     if (!state.latestVersion) {
       return { success: false, error: "No update available to download. Check for updates first." };
     }
@@ -399,6 +534,13 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     try {
       await updater.downloadUpdate();
       state.state = "downloaded";
+      downloadedUpdateReady = true;
+      state.error = undefined;
+      state.installOnQuit = updaterSettings.get<boolean>("installOnQuit", false);
+      updaterSettings.set("downloadedVersion", state.latestVersion);
+      updaterSettings.set("downloadedChannel", state.channel);
+      updaterSettings.set("releaseNotes", state.releaseNotes ?? null);
+      updaterSettings.set("installingVersion", null);
       state.progress = {
         percent: 100,
         bytesDownloaded: state.progress?.totalBytes ?? 0,
@@ -429,69 +571,57 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
         error: "An interview session is active or could not be ruled out. Finish or pause the session before installing the update.",
       };
     }
+    if (!downloadedUpdateReady) {
+      const check = await performUpdateCheck(true);
+      if (!check.success || !check.data?.hasUpdate) {
+        return {
+          success: false,
+          error: check.error ?? "The downloaded update could not be verified. Check again before restarting.",
+        };
+      }
+      if (state.state !== "downloaded") {
+        const download = await performDownloadUpdate();
+        if (!download.success) return download;
+      }
+      if (!downloadedUpdateReady) {
+        return { success: false, error: "The update package is not ready to install. Retry the download." };
+      }
+    }
 
     if (!restartNow) {
+      state.installOnQuit = true;
+      updaterSettings.set("installOnQuit", true);
       updater.autoInstallOnAppQuit = true;
       emitState();
       return { success: true };
     }
 
     state.state = "installing";
+    state.error = undefined;
+    state.installOnQuit = false;
+    updaterSettings.set("installOnQuit", false);
+    updaterSettings.set("installingVersion", state.latestVersion ?? null);
+    updater.autoInstallOnAppQuit = false;
     emitState();
 
     try {
       updater.quitAndInstall(false, true);
-      state.state = "installed";
-      emitState();
       return { success: true };
     } catch (error) {
       const errorMessage = formatUpdaterError(error, platform);
-      state.state = "error";
+      state.state = "downloaded";
       state.error = errorMessage;
+      updaterSettings.set("installingVersion", null);
       emitState();
       return { success: false, error: errorMessage };
     }
   };
 
-  const showBox = async (boxOptions: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> => {
-    const window = getMainWindow();
-    return window ? dialogApi.showMessageBox(window, boxOptions) : dialogApi.showMessageBox(boxOptions);
-  };
-
-  const checkAndNotify = async (): Promise<void> => {
+  const checkAndDownloadInBackground = async (): Promise<void> => {
     const result = await performUpdateCheck();
-    if (!result.success || !result.data?.hasUpdate || !state.notifyOnUpdate) return;
-    if (activeSessionOrUnknown()) return;
-
-    const downloadChoice = await showBox({
-      type: "info",
-      title: "VEYRA update available",
-      message: result.data.updateRequired
-        ? `VEYRA ${result.data.latestVersion} is required before starting another interview.`
-        : `VEYRA ${result.data.latestVersion} is ready to download.`,
-      detail: result.data.updateRequired
-        ? `This version requires at least VEYRA ${result.data.minimumSupportedVersion}. Your current interview will not be interrupted.`
-        : "The application will not restart until you choose to install the downloaded update.",
-      buttons: ["Download update", "Later"],
-      cancelId: 1,
-      defaultId: 0,
-    });
-    if (downloadChoice.response !== 0) return;
-
-    const downloadResult = await performDownloadUpdate();
-    if (!downloadResult.success || activeSessionOrUnknown()) return;
-
-    const installChoice = await showBox({
-      type: "info",
-      title: "VEYRA update ready",
-      message: `VEYRA ${result.data.latestVersion} has been downloaded and verified.`,
-      detail: "Restart VEYRA now to finish installing, or choose Later to install on quit.",
-      buttons: ["Restart to install", "Later"],
-      cancelId: 1,
-      defaultId: 0,
-    });
-
-    await performInstallUpdate(installChoice.response === 0);
+    if (result.success && result.data?.hasUpdate && state.state === "available") {
+      await performDownloadUpdate();
+    }
   };
 
   const handleCheckForUpdates = async (
@@ -507,7 +637,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     ) {
       return { success: false, error: "Invalid update check request." };
     }
-    return performUpdateCheck();
+    return performUpdateCheck(request?.force === true);
   };
 
   const handleDownloadUpdate = async (
@@ -563,6 +693,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     if (request.channel !== "stable" && request.channel !== "beta") {
       return { success: false, error: "Invalid channel. Use 'stable' or 'beta'." };
     }
+    if (state.state === "downloaded" && request.channel !== state.channel) {
+      return { success: false, error: "Install the already-downloaded update before changing release channels." };
+    }
 
     let feedUrl: string | undefined;
     try {
@@ -587,6 +720,11 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     state.latestVersion = undefined;
     state.releaseNotes = undefined;
     state.error = undefined;
+    state.lastChecked = undefined;
+    updaterSettings.set("lastCheckedAt", null);
+    updaterSettings.set("lastCheckedChannel", null);
+    updaterSettings.set("latestVersion", null);
+    updaterSettings.set("releaseNotes", null);
     if (state.state === "available" || state.state === "error") {
       state.state = "idle";
     }
@@ -628,7 +766,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("update-available", (info: UpdateInfo) => {
     if (info?.version && info.version !== currentVersion && state.state === "checking") {
+      providerCheckCompleted = true;
+      providerHasUpdateInfo = true;
       state.latestVersion = info.version;
+      state.releaseNotes = typeof info.releaseNotes === "string" ? info.releaseNotes : undefined;
       state.state = "available";
       emitState();
     }
@@ -636,17 +777,31 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
 
   updater.on("update-not-available", () => {
     if (state.state === "checking") {
+      providerCheckCompleted = true;
+      providerHasUpdateInfo = false;
       state.latestVersion = undefined;
+      state.releaseNotes = undefined;
       state.state = "idle";
       emitState();
     }
   });
 
   updater.on("update-downloaded", (info: UpdateInfo) => {
+    providerCheckCompleted = true;
+    providerHasUpdateInfo = true;
+    downloadedUpdateReady = true;
     state.state = "downloaded";
     if (info?.version) {
       state.latestVersion = info.version;
     }
+    if (typeof info?.releaseNotes === "string") {
+      state.releaseNotes = info.releaseNotes;
+    }
+    state.error = undefined;
+    updaterSettings.set("downloadedVersion", state.latestVersion ?? null);
+    updaterSettings.set("downloadedChannel", state.channel);
+    updaterSettings.set("releaseNotes", state.releaseNotes ?? null);
+    updaterSettings.set("installingVersion", null);
     emitState();
   });
 
@@ -660,10 +815,18 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     };
     state.progress = payload;
     broadcastProgress(getMainWindow(), payload);
+    emitState();
   });
 
   updater.on("error", (error: Error) => {
-    if (state.state !== "downloading" && state.state !== "installing" && state.state !== "checking") {
+    if (state.state === "installing") {
+      state.state = "downloaded";
+      state.error = formatUpdaterError(error, platform);
+      updaterSettings.set("installingVersion", null);
+      emitState();
+      return;
+    }
+    if (state.state !== "downloading" && state.state !== "checking") {
       state.state = "error";
       state.error = formatUpdaterError(error, platform);
       emitState();
@@ -674,13 +837,17 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   const checkIntervalMs = options.checkIntervalMs ?? 6 * 60 * 60 * 1000;
 
   const startupCheck =
-    isPackaged && support.supported && state.autoCheck
-      ? setTimeout(() => void checkAndNotify(), startupDelayMs)
+    isPackaged && support.supported && (state.autoCheck || state.state === "downloaded")
+      ? setTimeout(() => {
+          if (state.autoCheck || state.state === "downloaded") {
+            void checkAndDownloadInBackground();
+          }
+        }, startupDelayMs)
       : undefined;
   const periodicCheck =
     isPackaged && support.supported
       ? setInterval(() => {
-          if (state.autoCheck) void checkAndNotify();
+          if (state.autoCheck) void checkAndDownloadInBackground();
         }, checkIntervalMs)
       : undefined;
 

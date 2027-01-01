@@ -20,6 +20,7 @@ import { ModeSelector } from "@/components/onboarding/ModeSelector";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
 import { PermissionPrivacyPanel } from "@/components/onboarding/PermissionPrivacyPanel";
 import type { HardwareAssessmentResponse, ModelInstallProgress } from "../../../../shared/types/hardware";
+import type { BrowserSignInStatus } from "../../../../shared/types/platform";
 import {
   cancelHardwareInstall,
   installHardwareModel,
@@ -77,6 +78,7 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   });
   const [authenticated, setAuthenticated] = useState(false);
   const [accountEmail, setAccountEmail] = useState("");
+  const [browserSignInStatus, setBrowserSignInStatus] = useState<BrowserSignInStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -93,6 +95,29 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
     if (initialStep !== 0 || !isSetupComplete()) return;
     window.dispatchEvent(new Event("veyra:setup-complete"));
   }, [initialStep]);
+
+  useEffect(() => {
+    let active = true;
+    const platform = window.veyra?.platform;
+    const applyStatus = (status: BrowserSignInStatus | undefined) => {
+      if (!active || !status) return;
+      setBrowserSignInStatus(status);
+      if (status.phase === "completed") {
+        void platform?.getState?.().then((state) => {
+          if (!active || !state.authenticated) return;
+          setAuthenticated(true);
+          setAccountEmail(state.user?.email ?? "");
+          setNotice("Your VEYRA account is ready.");
+        }).catch(() => undefined);
+      }
+    };
+    const unsubscribe = platform?.onBrowserSignInStatus?.((status) => applyStatus(status));
+    void platform?.getBrowserSignInStatus?.().then((status) => applyStatus(status)).catch(() => undefined);
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -147,6 +172,7 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   }, [step, load.state, loadAssessment]);
 
   const signIn = async () => {
+    if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -166,9 +192,15 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   };
 
   const cancelSignIn = () => {
-    void window.veyra?.platform?.cancelBrowserSignIn?.()?.catch(() => undefined);
-    setBusy(false);
-    setError("Sign-in was cancelled. You can retry or continue with another mode.");
+    setNotice("Canceling secure sign-in...");
+    void window.veyra?.platform?.cancelBrowserSignIn?.().then((result) => {
+      if (!result.cancelled) {
+        setNotice("");
+        setError("No sign-in attempt is currently running.");
+      }
+    }).catch((cause) => {
+      setError(errorMessage(cause, "Sign-in could not be canceled. You can keep waiting or try again."));
+    });
   };
 
   const install = async (modelId: string) => {
@@ -265,6 +297,13 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
         : stepId === "finish"
           ? "Finish setup"
           : "Continue";
+  const browserAuthPending = ["preparing", "opening-browser", "browser-slow", "waiting", "connecting"]
+    .includes(browserSignInStatus?.phase ?? "");
+  const signInButtonLabel = browserSignInStatus?.phase === "connecting"
+    ? "Connecting to VEYRA..."
+    : browserSignInStatus?.phase === "waiting" || browserSignInStatus?.phase === "browser-slow"
+      ? "Waiting for browser sign-in..."
+      : "Opening secure sign-in...";
 
   return (
     <OnboardingShell
@@ -311,13 +350,18 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
             </Card>
           ) : (
             <>
-              <Button className="w-full" disabled={busy} onClick={() => void signIn()}>
-                <Cloud size={16} /> {busy ? "Opening secure sign-in…" : "Sign in or create an account"}
+              <Button className="w-full" disabled={busy || browserAuthPending} onClick={() => void signIn()}>
+                <Cloud size={16} /> {busy || browserAuthPending ? signInButtonLabel : "Sign in or create an account"}
               </Button>
+              {browserAuthPending && (
+                <p role="status" className="text-center text-xs leading-5 text-indigo-700">
+                  {browserSignInStatus?.message ?? "Preparing secure sign-in..."}
+                </p>
+              )}
               <p className="text-center text-xs leading-5 text-slate-500">
                 Authentication opens in your system browser and uses your VEYRA Website account. Sessions are stored with OS-backed secure storage.
               </p>
-              {busy && (
+              {(busy || browserAuthPending) && (
                 <button type="button" className="w-full text-sm text-slate-500 hover:text-slate-900" onClick={cancelSignIn}>
                   Cancel sign-in
                 </button>

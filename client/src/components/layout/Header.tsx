@@ -1,11 +1,13 @@
 // client/src/components/layout/Header.tsx
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Layers, Settings2, ShieldCheck, WifiOff } from "lucide-react";
+import { ArrowRight, ArrowUpCircle, Download, Layers, RefreshCw, Settings2, ShieldCheck, WifiOff } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import brandMark from "@/assets/veyra-mark.svg";
 import { cn } from "@/lib/cn";
+import type { UpdaterStatus } from "../../../../shared/types/updater";
+import type { BackendCompatibility } from "../../../../shared/types/compatibility";
 
 import { getPageMeta } from "./navConfig";
 
@@ -17,6 +19,8 @@ export function Header() {
   const [desktop, setDesktop] = useState<DesktopState>("checking");
   const [overlayAvailable, setOverlayAvailable] = useState(false);
   const [overlayError, setOverlayError] = useState<string>();
+  const [updateStatus, setUpdateStatus] = useState<UpdaterStatus>();
+  const [compatibility, setCompatibility] = useState<BackendCompatibility>();
 
   useEffect(() => {
     setOverlayAvailable(Boolean(window.veyra?.overlay?.show));
@@ -38,6 +42,61 @@ export function Header() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const getCompatibility = async (force = false) => {
+      try {
+        const result = await window.veyra?.platform?.getCompatibility?.(force);
+        if (active && result) setCompatibility(result);
+      } catch {
+        if (active) {
+          setCompatibility({
+            state: "unavailable",
+            checkedAt: new Date().toISOString(),
+            message: "VEYRA Platform could not be reached. Local features remain available.",
+          });
+        }
+      }
+    };
+    void getCompatibility();
+    const interval = window.setInterval(() => void getCompatibility(true), 5 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const updater = window.veyra?.updater;
+    const unsubscribe = updater?.onStateChange?.((status) => {
+      if (active) setUpdateStatus(status);
+    });
+    void updater?.getStatus?.().then((status) => {
+      if (active) setUpdateStatus(status);
+    }).catch(() => {
+      if (active) setUpdateStatus(undefined);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
+
+  const updateLabel = updateStatus?.state === "available"
+    ? "Update available"
+    : updateStatus?.state === "downloading"
+      ? `Downloading update${updateStatus.progress ? ` ${updateStatus.progress.percent}%` : "…"}`
+      : updateStatus?.state === "downloaded"
+        ? "Restart to update"
+        : updateStatus?.state === "installing"
+          ? "Installing update…"
+          : updateStatus?.state === "installed"
+            ? `Updated to ${updateStatus.currentVersion}`
+            : updateStatus?.state === "error"
+              ? "Update check failed — retry"
+              : undefined;
+
   const openOverlay = async () => {
     setOverlayError(undefined);
     try {
@@ -50,6 +109,19 @@ export function Header() {
       }
     } catch (cause) {
       setOverlayError(cause instanceof Error ? cause.message : "The overlay could not be opened.");
+    }
+  };
+
+  const retryCompatibility = async () => {
+    try {
+      const result = await window.veyra?.platform?.getCompatibility?.(true);
+      if (result) setCompatibility(result);
+    } catch {
+      setCompatibility({
+        state: "unavailable",
+        checkedAt: new Date().toISOString(),
+        message: "VEYRA Platform could not be reached. Local features remain available.",
+      });
     }
   };
 
@@ -70,6 +142,54 @@ export function Header() {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {compatibility?.state === "update-required" ? (
+          <Link
+            to="/settings?section=updates"
+            className="inline-flex h-9 max-w-[190px] items-center gap-1.5 rounded-[10px] border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100 sm:px-3"
+            title={compatibility.message}
+            aria-label="Desktop update required. Open update settings."
+          >
+            <ArrowUpCircle size={13} className="shrink-0" />
+            <span className="truncate">Desktop update required</span>
+          </Link>
+        ) : compatibility && compatibility.state !== "compatible" ? (
+          <button
+            type="button"
+            onClick={() => void retryCompatibility()}
+            className="inline-flex h-9 max-w-[190px] items-center gap-1.5 rounded-[10px] border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100 sm:px-3"
+            title={`${compatibility.message} Click to retry.`}
+            aria-label="Platform status unavailable. Retry compatibility check."
+          >
+            <RefreshCw size={13} className="shrink-0" />
+            <span className="truncate">Platform status unavailable</span>
+          </button>
+        ) : null}
+
+        {updateLabel && (
+          <Link
+            to="/settings?section=updates"
+            className={cn(
+              "inline-flex h-9 max-w-[190px] items-center gap-1.5 rounded-[10px] border px-2.5 text-[11px] font-semibold transition-colors sm:px-3",
+              updateStatus?.state === "error"
+                ? "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                : "border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100",
+            )}
+            title={`${updateLabel}. Open update settings for details.`}
+            aria-label={`${updateLabel}. Open update settings`}
+          >
+            {updateStatus?.state === "downloading" ? (
+              <Download size={13} className="shrink-0" />
+            ) : updateStatus?.state === "installing" || updateStatus?.state === "installed" ? (
+              <ArrowUpCircle size={13} className="shrink-0" />
+            ) : updateStatus?.state === "error" ? (
+              <RefreshCw size={13} className="shrink-0" />
+            ) : (
+              <ArrowUpCircle size={13} className="shrink-0" />
+            )}
+            <span className="truncate">{updateLabel}</span>
+          </Link>
+        )}
+
         <span
           className={cn(
             "hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium sm:inline-flex",

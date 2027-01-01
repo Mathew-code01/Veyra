@@ -149,6 +149,7 @@ import {
   type UpdaterStateChangePayload,
 } from "../../shared/contracts/updater.contract";
 import type { UpdaterCheckResult, UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
+import type { BrowserSignInStatus } from "../../shared/types/platform";
 import type { VeyraDesktopAPI, WindowOperationResult } from "./types";
 
 /**
@@ -967,12 +968,19 @@ export const api: VeyraDesktopAPI = Object.freeze({
   }),
   platform: Object.freeze({
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_GET_STATE),
+    getCompatibility: (force?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_GET_COMPATIBILITY, force === true),
     signIn: (request: { email: string; password: string }) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_SIGN_IN, request.email, request.password),
     signOut: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_SIGN_OUT),
     registerDevice: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_REGISTER_DEVICE),
     refreshAccount: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_REFRESH_ACCOUNT),
     browserSignIn: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_BROWSER_SIGN_IN),
     cancelBrowserSignIn: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_CANCEL_BROWSER_SIGN_IN),
+    getBrowserSignInStatus: () => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_GET_BROWSER_SIGN_IN_STATUS),
+    onBrowserSignInStatus: (callback: (status: BrowserSignInStatus) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: BrowserSignInStatus) => callback(status);
+      ipcRenderer.on(IPC_CHANNELS.PLATFORM_BROWSER_SIGN_IN_STATUS, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.PLATFORM_BROWSER_SIGN_IN_STATUS, listener);
+    },
     updateProfile: (profile: { displayName?: string; locale?: string }) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_UPDATE_PROFILE, profile),
     setAiModes: (modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }) => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_SET_AI_MODES, modes),
     openWebsite: (destination: "account" | "billing") => ipcRenderer.invoke(IPC_CHANNELS.PLATFORM_OPEN_WEBSITE, destination),

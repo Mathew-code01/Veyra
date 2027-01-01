@@ -145,7 +145,7 @@ function registerApplicationEvents(): void {
     event.preventDefault();
 
     void shutdownApplication().finally(() => {
-      app.exit(0);
+      app.quit();
     });
   });
 

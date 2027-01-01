@@ -18,6 +18,8 @@ import type {
   HardwareAssessmentResponse,
   ModelInstallProgress,
 } from "../../shared/types/hardware";
+import type { BrowserSignInStatus } from "../../shared/types/platform";
+import type { BackendCompatibility } from "../../shared/types/compatibility";
 
 import type {
   AIProviderStatusRequest,
@@ -649,11 +651,14 @@ export interface VeyraDesktopAPI {
 
 export interface VeyraPlatformApi {
   getState(): Promise<{ authenticated: boolean; secureStorageAvailable: boolean; user?: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
+  getCompatibility(force?: boolean): Promise<BackendCompatibility>;
   signIn(request: { email: string; password: string }): Promise<{ authenticated: boolean; user: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
   signOut(): Promise<{ authenticated: false }>;
   registerDevice(): Promise<{ deviceId: string }>;
   browserSignIn(): Promise<{ authenticated: true; user: { id: string; email: string; emailConfirmed: boolean }; deviceId?: string }>;
   cancelBrowserSignIn(): Promise<{ cancelled: boolean }>;
+  getBrowserSignInStatus(): Promise<BrowserSignInStatus | undefined>;
+  onBrowserSignInStatus(callback: (status: BrowserSignInStatus) => void): () => void;
   updateProfile(profile: { displayName?: string; locale?: string }): Promise<unknown>;
   setAiModes(modes: { subscription: boolean; credits: boolean; byok: boolean; local: boolean }): Promise<{ ok: boolean; modes?: { subscription: boolean; credits: boolean; byok: boolean; local: boolean } }>;
   openWebsite(destination: "account" | "billing"): Promise<{ opened: boolean }>;
