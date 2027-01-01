@@ -468,7 +468,31 @@ untouched. Website and Platform were not changed in this increment.
 - Desktop documentation is in commit `9fcb3e0`. No Website or Platform
   dependency, push, merge, release, or deployment.
 
-Next, inspect whether the session's persisted target role and interview type
-reach AI generation; add them only where the current session contract
-supports them. Original Download-page refinement files remain **BLOCKED —
-awaiting user upload**.
+The persisted role/interview-type context check is recorded below. Semantic
+paraphrase retrieval remains outstanding. The original Download-page
+refinement files remain **BLOCKED — awaiting user upload**.
+
+## Desktop continuation — session role context (2027-01-01)
+
+Desktop remains on `feat/desktop-premium-experience`, at
+`de5bd37efec8cf564d7bc59158f21d388d85caa2` and eleven commits ahead of its
+upstream. Existing unrelated modified and untracked Desktop work remains
+untouched. Website and Platform were not changed.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Desktop commit `c5db8c2` includes persisted interview type, target role
+  (capped at 120 characters), and configured domain (capped at 80) in the AI
+  prompt, including after runtime restoration.
+- The full job description is deliberately excluded; the focused test
+  verifies it is not sent.
+- The role-context and continuity prompt tests passed (2 tests). Electron
+  build, changed-file ESLint, and `git diff --check` passed. No real provider,
+  packaged application, or live interview was used.
+- Desktop documentation is in commit `de5bd37`; no Website/Platform
+  dependency, push, merge, release, or deployment.
+
+Next, improve interview-specific planning for coding and system-design
+questions if the existing archetypes do not already support them. The
+original Download-page refinement files remain **BLOCKED — awaiting user
+upload**.
