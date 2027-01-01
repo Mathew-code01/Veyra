@@ -65,6 +65,16 @@ describe("candidate context interview integration", () => {
       confidence: 0.8,
       metadata: { sourceType: "document" },
     });
+    await evidenceStore.save({
+      id: "evidence-unrelated-project",
+      candidateId,
+      type: "project",
+      text: "Built a React Native mobile portfolio application.",
+      sourceId: "project-document",
+      sourceName: "project-notes.txt",
+      verified: false,
+      confidence: 0.9,
+    });
     const contextBuilder = new CandidateContextBuilder({
       profileStore: repository.profileStore,
       experienceStore: repository.experienceStore,
@@ -88,12 +98,12 @@ describe("candidate context interview integration", () => {
       currentTask: {
         id: "task-one",
         type: "behavioral",
-        questionText: "Tell me about a time you improved a process.",
+        questionText: "Tell me about a time you improved monthly reporting.",
         requiresResponse: true,
         confidence: 0.9,
       },
       conversation: {
-        turn: { id: "turn-one", text: "Tell me about a time you improved a process." },
+        turn: { id: "turn-one", text: "Tell me about a time you improved monthly reporting." },
       },
       confidence: 0.9,
       signals: [],
@@ -114,19 +124,16 @@ describe("candidate context interview integration", () => {
       interviewEngine,
       promptService,
       candidateService,
-      retrieveCandidateContext: async (id, signal) => {
+      retrieveCandidateContext: async (id, _question, signal) => {
         const context = await candidateService.getContext({ candidateId: id, signal });
-        return {
-          text: context.text,
-          evidenceIds: context.evidence.map((item) => item.id),
-        };
+        return { evidence: context.evidence };
       },
     });
 
     const conversation = {
       turn: {
         id: "turn-one",
-        text: "Tell me about a time you improved a process.",
+        text: "Tell me about a time you improved monthly reporting.",
       },
     } as unknown as ConversationAnalysis;
     const result = await intelligence.analyze({ conversation, candidateId });
@@ -134,6 +141,9 @@ describe("candidate context interview integration", () => {
     expect(result.context?.text).toContain("Automated monthly reporting");
     expect(result.context?.text).toContain("Reduced manual reporting time by 30 percent.");
     expect(result.context?.candidateEvidenceIds).toContain("evidence-resume-one");
+    expect(result.context?.candidateEvidenceIds).toContain("experience:experience-one");
+    expect(result.context?.text).not.toContain("React Native");
+    expect(result.context?.text).toContain("unverified");
     expect(promptService.buildInterview).toHaveBeenCalledWith(
       expect.objectContaining({
         context: expect.objectContaining({

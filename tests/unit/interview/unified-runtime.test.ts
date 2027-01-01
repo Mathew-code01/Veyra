@@ -121,6 +121,39 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     expect(recovered.mode).toBe("practice");
   });
 
+  it("surfaces candidate retrieval failures instead of continuing without evidence", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      resolveProfileId: () => "profile-1",
+      retrieveCandidateContext: async () => {
+        throw new Error("candidate store unavailable");
+      },
+    });
+    const session = await runtime.createSession({
+      profileId: "profile-1",
+      candidateId: "candidate-1",
+      mode: "live",
+    });
+    await runtime.startSession(session.sessionId);
+
+    await expect(
+      runtime.processQuestion({
+        sessionId: session.sessionId,
+        text: "Tell me about your reporting experience.",
+        source: "typed",
+      }),
+    ).rejects.toMatchObject({
+      code: "CONTEXT_LOOKUP_FAILED",
+      details: { stage: "context", candidateId: "candidate-1" },
+    });
+  });
+
   it("supports pause, resume, cancellation and enforces profile isolation", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");

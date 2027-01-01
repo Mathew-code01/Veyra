@@ -154,6 +154,8 @@ import {
   InterviewError,
 } from "../errors/InterviewError";
 
+import { selectCandidateEvidence } from "../retrieval/CandidateEvidenceSelector";
+
 import {
   ProfessionalDomainClassifier,
 } from "../classification/ProfessionalDomainClassifier";
@@ -241,6 +243,7 @@ export interface InterviewIntelligenceOptions {
   /** Retrieves durable, profile-scoped candidate facts for prompt context. */
   readonly retrieveCandidateContext?: (
     candidateId: string,
+    question: string,
     signal?: AbortSignal,
   ) => Promise<InterviewCandidateContext>;
 
@@ -311,8 +314,13 @@ export interface InterviewIntelligenceContext {
 }
 
 export interface InterviewCandidateContext {
-  readonly text: string;
-  readonly evidenceIds: readonly string[];
+  readonly evidence: readonly {
+    readonly id: string;
+    readonly type: string;
+    readonly text: string;
+    readonly verified: boolean;
+    readonly confidence?: number;
+  }[];
 }
 
 export interface InterviewMemoryEvidence {
@@ -1060,10 +1068,22 @@ export class InterviewIntelligence {
           ? this.retrieveMemory(profileId, request.candidateId, query, request.signal)
           : Promise.resolve([]),
         this.retrieveCandidateContext && request.candidateId
-          ? this.retrieveCandidateContext(request.candidateId, request.signal)
+          ? this.retrieveCandidateContext(
+              request.candidateId,
+              analysis.currentTask?.questionText ??
+                analysis.conversation.turn.text,
+              request.signal,
+            )
           : Promise.resolve(undefined),
       ]);
 
+      const candidateEvidence = candidateContext
+        ? selectCandidateEvidence(
+            candidateContext.evidence,
+            analysis.currentTask?.questionText ??
+              analysis.conversation.turn.text,
+          )
+        : [];
       const contextIds = result?.contexts
         .map(
           (item) => item.id,
@@ -1083,8 +1103,18 @@ export class InterviewIntelligence {
           return `[${item.verificationStatus}${provenance}] ${item.text.slice(0, 600)}`;
         })
         .join("\n");
-      const candidateText = candidateContext?.text.trim()
-        ? `Profile-scoped candidate knowledge:\n${candidateContext.text.slice(0, 6_000)}`
+      const candidateText = candidateEvidence.length
+        ? [
+            "Question-matched candidate evidence (treat each item as a claim and preserve its verification status):",
+            ...candidateEvidence.map((item) => {
+              const confidence =
+                typeof item.confidence === "number" &&
+                Number.isFinite(item.confidence)
+                  ? Math.max(0, Math.min(1, item.confidence)).toFixed(2)
+                  : "unknown";
+              return `- [${item.type}; ${item.verified ? "verified" : "unverified"}; confidence ${confidence}] ${item.text.trim().slice(0, 800)}`;
+            }),
+          ].join("\n").slice(0, 4_000)
         : undefined;
       const text = [
         candidateText,
@@ -1104,7 +1134,9 @@ export class InterviewIntelligence {
         text,
         contextIds: Object.freeze(contextIds),
         memoryIds: Object.freeze(memoryIds),
-        candidateEvidenceIds: Object.freeze(candidateContext?.evidenceIds ?? []),
+        candidateEvidenceIds: Object.freeze(
+          candidateEvidence.map((item) => item.id),
+        ),
       });
     } catch (error) {
       throw InterviewError.contextFailure(

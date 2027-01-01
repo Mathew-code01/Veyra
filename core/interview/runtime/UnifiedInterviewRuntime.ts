@@ -538,7 +538,24 @@ export class UnifiedInterviewRuntime {
     this.throwIfAborted(signal);
     const items: InterviewRuntimeEvidence[] = [];
     if (this.options.retrieveCandidateContext) {
-      const candidate = await this.options.retrieveCandidateContext(state.profileId, state.candidateId, query, signal);
+      let candidate: readonly InterviewRuntimeEvidence[];
+      try {
+        candidate = await this.options.retrieveCandidateContext(
+          state.profileId,
+          state.candidateId,
+          query,
+          signal,
+        );
+      } catch (error) {
+        throw InterviewError.contextFailure(
+          "Candidate evidence could not be retrieved for this interview question.",
+          {
+            candidateId: state.candidateId,
+            sessionId: state.sessionId,
+            cause: error,
+          },
+        );
+      }
       for (const c of candidate) items.push(c);
     }
     if (this.options.memoryRepository) {

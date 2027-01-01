@@ -11,6 +11,8 @@ import { createDefaultCloudProviderRegistry } from "../../core/cloud/registry/de
 
 import { InterviewIntelligence } from "../../core/interview/services/InterviewIntelligence";
 
+import { selectCandidateEvidence } from "../../core/interview/retrieval/CandidateEvidenceSelector";
+
 import { PromptService } from "../../core/prompts/services/PromptService";
 
 import { ReliabilityManager } from "../../core/reliability";
@@ -530,14 +532,13 @@ async function initializeApplicationServices(): Promise<void> {
     candidateService,
     contextManager,
     resolveProfileId: () => activeProfileService.getActiveProfile(),
-    retrieveCandidateContext: async (candidateId, signal) => {
+    retrieveCandidateContext: async (candidateId, _question, signal) => {
       if (!candidateService) {
         throw new Error("Candidate service is not initialized.");
       }
       const context = await candidateService.getContext({ candidateId, signal });
       return {
-        text: context.text,
-        evidenceIds: context.evidence.map((item) => item.id),
+        evidence: context.evidence,
       };
     },
     retrieveMemory: async (profileId, candidateId, query, signal) => {
@@ -726,19 +727,15 @@ async function initializeApplicationServices(): Promise<void> {
     contextManager,
     aiManager: runtimeAIManager,
     resolveProfileId: () => activeProfileService.getActiveProfile(),
-    retrieveCandidateContext: async (_profileId, candidateId, _query, signal) => {
+    retrieveCandidateContext: async (_profileId, candidateId, query, signal) => {
       if (!candidateService || !candidateId) return [];
-      try {
-        const context = await candidateService.getContext({ candidateId, signal });
-        return (context.evidence ?? []).slice(0, 8).map((item: any) => ({
-          id: String(item.id ?? item.sourceId ?? "candidate-evidence"),
-          source: "candidate" as const,
-          text: String(item.text ?? item.summary ?? item.value ?? item.content ?? "").slice(0, 1200),
-          verified: item.verified === true,
-        })).filter((e: any) => e.text.trim().length > 0);
-      } catch {
-        return [];
-      }
+      const context = await candidateService.getContext({ candidateId, signal });
+      return selectCandidateEvidence(context.evidence, query).map((item) => ({
+        id: item.id,
+        source: "candidate" as const,
+        text: item.text.slice(0, 1_200),
+        verified: item.verified,
+      }));
     },
   });
 
