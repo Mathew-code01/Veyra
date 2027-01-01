@@ -1,5 +1,12 @@
-export type CloseConfirmationAction = "stay" | "minimize" | "quit";
-export type CloseConfirmationState = "active" | "unknown";
+export type CloseConfirmationAction =
+  "stay" | "minimize" | "quit" | "cancel-provider-and-quit" | "wait-and-quit";
+export type CloseConfirmationState =
+  "active" | "provider-cancellable" | "provider-waiting" | "unknown";
+
+export interface ProviderOperationCloseStatus {
+  readonly activeCount: number;
+  readonly cancellable: boolean;
+}
 
 export interface CloseGuardWindow {
   isDestroyed(): boolean;
@@ -16,6 +23,9 @@ interface CloseGuardEvent {
 
 export interface ApplicationCloseGuardOptions {
   readonly getActiveSessionCount: () => number;
+  readonly getProviderOperationStatus?: () => ProviderOperationCloseStatus;
+  readonly cancelProviderOperations?: () => number;
+  readonly waitForProviderOperations?: () => Promise<void>;
   readonly showConfirmation: (
     window: CloseGuardWindow | null,
     state: CloseConfirmationState,
@@ -67,10 +77,25 @@ export class ApplicationCloseGuard {
       if (!Number.isSafeInteger(activeSessionCount) || activeSessionCount < 0) {
         throw new Error("Active session count is invalid.");
       }
-      if (activeSessionCount === 0) {
+      const providerStatus = this.options.getProviderOperationStatus?.() ?? {
+        activeCount: 0,
+        cancellable: false,
+      };
+      if (
+        !Number.isSafeInteger(providerStatus.activeCount) ||
+        providerStatus.activeCount < 0
+      ) {
+        throw new Error("Provider operation count is invalid.");
+      }
+      if (activeSessionCount === 0 && providerStatus.activeCount === 0) {
         return false;
       }
-      state = "active";
+      state =
+        activeSessionCount > 0
+          ? "active"
+          : providerStatus.cancellable
+            ? "provider-cancellable"
+            : "provider-waiting";
     } catch (error) {
       this.options.onError(
         "Unable to verify active interview sessions.",
@@ -92,8 +117,12 @@ export class ApplicationCloseGuard {
     try {
       const action = await this.options.showConfirmation(window, state);
       if (action === "quit") {
-        this.quitApproved = true;
-        this.options.quit();
+        await this.quitAfterProviderOperations();
+      } else if (action === "cancel-provider-and-quit") {
+        this.options.cancelProviderOperations?.();
+        await this.quitAfterProviderOperations();
+      } else if (action === "wait-and-quit") {
+        await this.quitAfterProviderOperations();
       } else if (action === "minimize") {
         if (window && !window.isDestroyed()) {
           window.minimize();
@@ -107,6 +136,12 @@ export class ApplicationCloseGuard {
     } finally {
       this.promptInFlight = false;
     }
+  }
+
+  private async quitAfterProviderOperations(): Promise<void> {
+    await this.options.waitForProviderOperations?.();
+    this.quitApproved = true;
+    this.options.quit();
   }
 
   private focusWindow(window: CloseGuardWindow | null): void {

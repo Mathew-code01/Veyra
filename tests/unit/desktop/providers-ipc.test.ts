@@ -16,6 +16,8 @@ import type { CloudExecutionPolicy } from "../../../core/cloud/CloudExecutionPol
 
 import type { ActiveProfileResolver } from "../../../desktop/main/activeProfile";
 
+import { ProviderOperationTracker } from "../../../desktop/main/providerOperationTracker";
+
 import { IPC_CHANNELS } from "../../../shared/constants/events";
 
 function makeSender(destroyed = false) {
@@ -302,7 +304,10 @@ describe("registerProvidersIpc", () => {
       expect(result.data.validated).toBe(true);
     }
 
-    expect(validateCandidate).toHaveBeenCalledWith("super-secret-key");
+    expect(validateCandidate).toHaveBeenCalledWith(
+      "super-secret-key",
+      expect.any(AbortSignal),
+    );
     expect(validateCandidate.mock.invocationCallOrder[0]).toBeLessThan(
       credentialStore.storeCredential.mock.invocationCallOrder[0],
     );
@@ -316,6 +321,119 @@ describe("registerProvidersIpc", () => {
 
     // The raw secret must not be in the response.
     expect(JSON.stringify(result)).not.toContain("super-secret-key");
+  });
+
+  it("rejects duplicate credential checks and stores only once", async () => {
+    const credentialStore = makeCredentialStore();
+    let resolveDiscovery: (
+      models: readonly { modelId: string; displayName: string }[],
+    ) => void = () => {};
+    const validateCandidate = vi.fn(
+      () =>
+        new Promise<readonly { modelId: string; displayName: string }[]>(
+          (resolve) => {
+            resolveDiscovery = resolve;
+          },
+        ),
+    );
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      discoverModelsWithCredential: validateCandidate,
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    const operationTracker = new ProviderOperationTracker();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      operationTracker,
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_SAVE_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+
+    const firstRequest = handler(
+      { sender: makeSender() },
+      { providerId: "gemini", secret: "candidate-secret" },
+    );
+    const duplicateResult = await handler(
+      { sender: makeSender() },
+      { providerId: "gemini", secret: "another-candidate-secret" },
+    );
+
+    expect(duplicateResult.success).toBe(false);
+    expect(validateCandidate).toHaveBeenCalledOnce();
+    expect(credentialStore.storeCredential).not.toHaveBeenCalled();
+
+    resolveDiscovery([
+      { modelId: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
+    ]);
+    const firstResult = await firstRequest;
+
+    expect(firstResult.success).toBe(true);
+    expect(credentialStore.storeCredential).toHaveBeenCalledOnce();
+    expect(operationTracker.getStatus()).toEqual({
+      activeCount: 0,
+      cancellable: false,
+    });
+  });
+
+  it("cancels replacement-key verification without storing the candidate", async () => {
+    const credentialStore = makeCredentialStore();
+    let capturedSignal: AbortSignal | undefined;
+    const validateCandidate = vi.fn(
+      (_secret: string, signal?: AbortSignal) =>
+        new Promise<readonly { modelId: string; displayName: string }[]>(
+          (_resolve, reject) => {
+            capturedSignal = signal;
+            signal?.addEventListener("abort", () => {
+              reject(new Error("Request aborted"));
+            });
+          },
+        ),
+    );
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      discoverModelsWithCredential: validateCandidate,
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    const operationTracker = new ProviderOperationTracker();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      operationTracker,
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_SAVE_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+    const resultPromise = handler(
+      { sender: makeSender() },
+      { providerId: "gemini", secret: "candidate-secret" },
+    );
+
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(operationTracker.cancelValidations()).toBe(1);
+    const result = await resultPromise;
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.error.message).toContain("cancelled");
+    expect(JSON.stringify(result)).not.toContain("candidate-secret");
+    expect(credentialStore.storeCredential).not.toHaveBeenCalled();
+    expect(operationTracker.getStatus().activeCount).toBe(0);
   });
 
   it("does not replace a stored key when candidate-key authentication fails", async () => {
@@ -486,6 +604,53 @@ describe("registerProvidersIpc", () => {
 
     // No raw secret in response.
     expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  it("reports cancelled provider verification as unverified", async () => {
+    const credentialStore = makeCredentialStore();
+    credentialStore.getCredentialStatus.mockReturnValue({ configured: true });
+    let capturedSignal: AbortSignal | undefined;
+    const provider = {
+      ...makeProvider("gemini", "Google Gemini"),
+      healthCheck: vi.fn(
+        (signal?: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            capturedSignal = signal;
+            signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ),
+    } as unknown as CloudProvider;
+    const registry = new CloudProviderRegistry();
+    registry.register(provider);
+    const ipcMain = makeIpcMain();
+    const operationTracker = new ProviderOperationTracker();
+    registerProvidersIpc({
+      credentialStore,
+      settingsRepository: makeSettingsRepository(),
+      cloudRegistry: registry,
+      cloudExecutionPolicy: {} as unknown as CloudExecutionPolicy,
+      aiManager: {} as never,
+      activeProfileResolver: makeActiveProfileResolver("profile-1"),
+      operationTracker,
+      ipcMain,
+    });
+    const handler = handlerMap(ipcMain).get(
+      IPC_CHANNELS.PROVIDERS_VERIFY_CREDENTIAL,
+    ) as (event: unknown, request: unknown) => Promise<any>;
+    const resultPromise = handler(
+      { sender: makeSender() },
+      { providerId: "gemini" },
+    );
+
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(operationTracker.cancelValidations()).toBe(1);
+    const result = await resultPromise;
+
+    expect(result.success).toBe(true);
+    expect(result.data.verified).toBe(false);
+    expect(result.data.status).toBe("unavailable");
+    expect(result.data.error).toContain("cancelled");
+    expect(operationTracker.getStatus().activeCount).toBe(0);
   });
 
   it("redacts provider authentication details while explaining invalid credentials", async () => {

@@ -24,6 +24,7 @@ import { getRequiredUpdateMessage } from "../services/update-policy";
 
 import { activeProfileService } from "./activeProfile";
 import { initializeActiveProfile } from "./activeProfile";
+import { ProviderOperationTracker } from "./providerOperationTracker";
 
 import { registerHardwareIpc } from "../ipc/hardware.ipc";
 import { registerAiIpc } from "../ipc/ai.ipc";
@@ -188,9 +189,22 @@ let cleanupUpdaterIpc: (() => void) | null = null;
 
 let credentialStore: SecureCredentialStore | null = null;
 let activeSessionRepository: SessionRepository | null = null;
+const providerOperationTracker = new ProviderOperationTracker();
 
 export function getActiveSessionCount(): number {
   return activeSessionRepository?.listActiveSessions().length ?? 0;
+}
+
+export function getProviderOperationStatus() {
+  return providerOperationTracker.getStatus();
+}
+
+export function cancelProviderValidations(): number {
+  return providerOperationTracker.cancelValidations();
+}
+
+export function waitForProviderOperations(): Promise<void> {
+  return providerOperationTracker.waitForIdle();
 }
 
 export async function initializeApplication(): Promise<void> {
@@ -812,6 +826,8 @@ async function initializeApplicationServices(): Promise<void> {
 
     settingsRepository: new ProviderSettingsRepository(),
 
+    operationTracker: providerOperationTracker,
+
     cloudRegistry,
 
     cloudExecutionPolicy,
@@ -872,6 +888,9 @@ async function initializeApplicationServices(): Promise<void> {
 }
 
 async function shutdownApplicationServices(): Promise<void> {
+  providerOperationTracker.stopAccepting();
+  await providerOperationTracker.waitForIdle();
+
   if (analyticsManager) {
     analyticsManager.record({
       type: "app_shutdown",

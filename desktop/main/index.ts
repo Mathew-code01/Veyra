@@ -6,9 +6,12 @@ import type { BrowserWindow } from "electron";
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
 import {
+  cancelProviderValidations,
   getActiveSessionCount,
+  getProviderOperationStatus,
   initializeApplication,
   shutdownApplication,
+  waitForProviderOperations,
 } from "./appLifecycle";
 import {
   ApplicationCloseGuard,
@@ -32,6 +35,9 @@ let shuttingDown = false;
 
 const closeGuard = new ApplicationCloseGuard({
   getActiveSessionCount,
+  getProviderOperationStatus,
+  cancelProviderOperations: cancelProviderValidations,
+  waitForProviderOperations,
   showConfirmation: (_window, state) =>
     showCloseConfirmation(getMainWindow(), state),
   quit: () => app.quit(),
@@ -52,7 +58,9 @@ async function showCloseConfirmation(
   }
 
   const overlay = getOverlayWindowExported();
-  const restoreOverlay = Boolean(overlay && !overlay.isDestroyed() && overlay.isVisible());
+  const restoreOverlay = Boolean(
+    overlay && !overlay.isDestroyed() && overlay.isVisible(),
+  );
   if (restoreOverlay) {
     overlay?.hide();
   }
@@ -60,18 +68,47 @@ async function showCloseConfirmation(
   let action: CloseConfirmationAction = "stay";
   try {
     const isActive = state === "active";
+    const isProviderCancellable = state === "provider-cancellable";
+    const isProviderWaiting = state === "provider-waiting";
     const options = {
       type: "warning" as const,
-      title: isActive ? "A VEYRA session is still active" : "VEYRA could not check your session",
+      title: isActive
+        ? "A VEYRA session is still active"
+        : isProviderCancellable
+          ? "Provider verification is still in progress"
+          : isProviderWaiting
+            ? "VEYRA is saving your provider securely"
+            : "VEYRA could not check your session",
       message: isActive
         ? "Quitting VEYRA will stop live assistance."
-        : "VEYRA could not confirm whether a session is active.",
+        : isProviderCancellable
+          ? "VEYRA is checking the selected provider."
+          : isProviderWaiting
+            ? "The provider was validated; secure storage is finishing."
+            : "VEYRA could not confirm whether a session is active.",
       detail: isActive
         ? "If shutdown completes normally, your session will be saved as paused. Live audio assistance will not resume automatically."
-        : "To protect your work, keep VEYRA open or minimise the dashboard. Quitting may interrupt active assistance.",
+        : isProviderCancellable
+          ? "VEYRA can cancel checks that are still validating; any credential already being saved is allowed to finish. A cancelled replacement leaves the previously stored credential unchanged, and an unsaved key draft will not be kept."
+          : isProviderWaiting
+            ? "Wait for secure storage to finish before quitting. VEYRA will then report the actual saved provider state when reopened."
+            : "To protect your work, keep VEYRA open or minimise the dashboard. Quitting may interrupt active assistance.",
       buttons: isActive
         ? ["Keep VEYRA open", "Minimise dashboard", "Stop assistance and quit"]
-        : ["Keep VEYRA open", "Minimise dashboard", "Quit VEYRA anyway"],
+        : isProviderCancellable
+          ? [
+              "Keep setting up",
+              "Minimise dashboard",
+              "Cancel verification and quit",
+              "Wait for verification and quit",
+            ]
+          : isProviderWaiting
+            ? [
+                "Keep setting up",
+                "Minimise dashboard",
+                "Wait for secure storage and quit",
+              ]
+            : ["Keep VEYRA open", "Minimise dashboard", "Quit VEYRA anyway"],
       defaultId: 0,
       cancelId: 0,
       noLink: true,
@@ -80,15 +117,26 @@ async function showCloseConfirmation(
       window && !window.isDestroyed()
         ? await dialog.showMessageBox(window, options)
         : await dialog.showMessageBox(options);
-    action =
-      response === 1
-        ? "minimize"
-        : response === 2
-          ? "quit"
-          : "stay";
+    if (response === 1) {
+      action = "minimize";
+    } else if (isProviderCancellable && response === 2) {
+      action = "cancel-provider-and-quit";
+    } else if (
+      (isProviderCancellable && response === 3) ||
+      (isProviderWaiting && response === 2)
+    ) {
+      action = "wait-and-quit";
+    } else if (response === 2) {
+      action = "quit";
+    }
     return action;
   } finally {
-    if (action !== "quit" && restoreOverlay && overlay && !overlay.isDestroyed()) {
+    if (
+      !["quit", "cancel-provider-and-quit", "wait-and-quit"].includes(action) &&
+      restoreOverlay &&
+      overlay &&
+      !overlay.isDestroyed()
+    ) {
       overlay.show();
     }
   }

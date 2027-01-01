@@ -28,6 +28,7 @@ import type { CloudProviderRegistry } from "../../core/cloud/CloudProviderRegist
 import type { SecureCredentialStore } from "../../core/security/SecureCredentialStore";
 
 import type { ActiveProfileResolver } from "../main/activeProfile";
+import { ProviderOperationTracker } from "../main/providerOperationTracker";
 
 import { ProviderSettingsRepository } from "../../database/repositories/providerSettingsRepository";
 
@@ -171,6 +172,8 @@ export interface RegisterProvidersIpcOptions {
 
   readonly activeProfileResolver: ActiveProfileResolver;
 
+  readonly operationTracker?: ProviderOperationTracker;
+
   readonly ipcMain: IpcMain;
 }
 
@@ -282,6 +285,8 @@ export function registerProvidersIpc(
   const activeProfileResolver = options.activeProfileResolver;
 
   const ipcMain = options.ipcMain;
+  const operationTracker =
+    options.operationTracker ?? new ProviderOperationTracker();
   const modelCatalogCache = new Map<string, {
     readonly expiresAt: number;
     readonly fetchedAt: number;
@@ -519,63 +524,88 @@ export function registerProvidersIpc(
       return { success: false, error: new Error(mismatchMessage) };
     }
 
-    let discoveredModels: readonly DiscoveredCloudModel[] | undefined;
-    try {
-      discoveredModels = await provider.discoverModelsWithCredential(
-        payload.secret.trim(),
-      );
-    } catch (error) {
-      const providerMessage =
-        error instanceof Error ? error.message : undefined;
+    const operation = operationTracker.begin(profileId, providerId);
+    if (!operation) {
       return {
         success: false,
         error: new Error(
-          safeProviderHealthMessage("unavailable", providerMessage),
+          "VEYRA is already checking this provider or preparing to close. Wait for it to finish, then try again.",
         ),
       };
     }
 
     try {
-      await credentialStore.storeCredential(
-        profileId,
-
-        providerId,
-
-        payload.secret.trim(),
-      );
-      modelCatalogCache.delete(catalogCacheKey(profileId, providerId));
-      if (discoveredModels) {
-        provider.acceptDiscoveredModels?.(discoveredModels);
-        const fetchedAt = Date.now();
-        modelCatalogCache.set(catalogCacheKey(profileId, providerId), {
-          expiresAt: fetchedAt + MODEL_CATALOG_TTL_MS,
-          fetchedAt,
-          models: discoveredModels,
-        });
+      let discoveredModels: readonly DiscoveredCloudModel[] | undefined;
+      try {
+        discoveredModels = await provider.discoverModelsWithCredential(
+          payload.secret.trim(),
+          operation.signal,
+        );
+      } catch (error) {
+        if (operation.signal.aborted) {
+          return {
+            success: false,
+            error: new Error(
+              "Credential verification was cancelled. The previously saved credential was left unchanged.",
+            ),
+          };
+        }
+        const providerMessage =
+          error instanceof Error ? error.message : undefined;
+        return {
+          success: false,
+          error: new Error(
+            safeProviderHealthMessage("unavailable", providerMessage),
+          ),
+        };
       }
 
-      return {
-        success: true,
+      if (operation.signal.aborted) {
+        return {
+          success: false,
+          error: new Error(
+            "Credential verification was cancelled. The previously saved credential was left unchanged.",
+          ),
+        };
+      }
 
-        data: {
+      operation.markStoring();
+      try {
+        await credentialStore.storeCredential(
+          profileId,
           providerId,
+          payload.secret.trim(),
+        );
+        modelCatalogCache.delete(catalogCacheKey(profileId, providerId));
+        if (discoveredModels) {
+          provider.acceptDiscoveredModels?.(discoveredModels);
+          const fetchedAt = Date.now();
+          modelCatalogCache.set(catalogCacheKey(profileId, providerId), {
+            expiresAt: fetchedAt + MODEL_CATALOG_TTL_MS,
+            fetchedAt,
+            models: discoveredModels,
+          });
+        }
 
-          configured: true,
-
-          validated: discoveredModels !== undefined,
-        },
-      };
-    } catch (error) {
-      return {
-        success: false,
-
-        error:
-          error instanceof Error
-
-            ? error
-
-            : new Error("Failed to store credential."),
-      };
+        return {
+          success: true,
+          data: {
+            providerId,
+            configured: true,
+            validated: discoveredModels !== undefined,
+          },
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error:
+            error instanceof Error
+              ? error
+              : new Error("Failed to store credential."),
+        };
+      }
+    } finally {
+      operation.finish();
     }
   };
 
@@ -711,51 +741,62 @@ export function registerProvidersIpc(
       };
     }
 
-    const startedAt = Date.now();
+    const operation = operationTracker.begin(profileId, providerId);
+    if (!operation) {
+      return {
+        success: false,
+        error: new Error(
+          "VEYRA is already checking this provider or preparing to close. Wait for it to finish, then try again.",
+        ),
+      };
+    }
 
+    const startedAt = Date.now();
     try {
-      const health = await provider.healthCheck();
+      const health = await provider.healthCheck(operation.signal);
+      if (operation.signal.aborted) {
+        return {
+          success: true,
+          data: {
+            providerId,
+            verified: false,
+            status: "unavailable",
+            error: "Verification was cancelled before VEYRA could confirm the connection.",
+            latencyMs: Date.now() - startedAt,
+          },
+        };
+      }
 
       return {
         success: true,
-
         data: {
           providerId,
-
           verified: health.status === "healthy",
-
           status:
             health.status === "healthy"
-
               ? "healthy"
-
               : health.status === "degraded"
-
-              ? "degraded"
-
-              : "unavailable",
-
+                ? "degraded"
+                : "unavailable",
           latencyMs: health.latencyMs,
-
           error: safeProviderHealthMessage(health.status, health.error),
         },
       };
     } catch (error) {
       return {
         success: true,
-
         data: {
           providerId,
-
           verified: false,
-
           status: "unavailable",
-
-          error: "Provider verification failed. Check connectivity and try again.",
-
+          error: operation.signal.aborted
+            ? "Verification was cancelled before VEYRA could confirm the connection."
+            : "Provider verification failed. Check connectivity and try again.",
           latencyMs: Date.now() - startedAt,
         },
       };
+    } finally {
+      operation.finish();
     }
   };
 

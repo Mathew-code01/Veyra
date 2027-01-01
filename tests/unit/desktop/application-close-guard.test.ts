@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ApplicationCloseGuard,
   type CloseConfirmationAction,
+  type CloseConfirmationState,
   type CloseGuardWindow,
 } from "../../../desktop/main/applicationCloseGuard";
 
@@ -24,13 +25,19 @@ function makeEvent() {
 function makeGuard(
   options: {
     activeSessionCount?: () => number;
+    providerOperationStatus?: () => {
+      readonly activeCount: number;
+      readonly cancellable: boolean;
+    };
+    cancelProviderOperations?: () => number;
+    waitForProviderOperations?: () => Promise<void>;
     confirmation?: (
-      state: "active" | "unknown",
+      state: CloseConfirmationState,
     ) => Promise<CloseConfirmationAction>;
   } = {},
 ) {
   const showConfirmation = vi.fn(
-    async (_window: CloseGuardWindow | null, state: "active" | "unknown") =>
+    async (_window: CloseGuardWindow | null, state: CloseConfirmationState) =>
       options.confirmation
         ? options.confirmation(state)
         : ("stay" as CloseConfirmationAction),
@@ -39,6 +46,9 @@ function makeGuard(
   const onError = vi.fn();
   const guard = new ApplicationCloseGuard({
     getActiveSessionCount: options.activeSessionCount ?? (() => 0),
+    getProviderOperationStatus: options.providerOperationStatus,
+    cancelProviderOperations: options.cancelProviderOperations,
+    waitForProviderOperations: options.waitForProviderOperations,
     showConfirmation,
     quit,
     onError,
@@ -147,5 +157,62 @@ describe("ApplicationCloseGuard", () => {
         "unknown",
       ),
     );
+  });
+
+  it("cancels provider validation and waits for it to settle before quitting", async () => {
+    let releaseWait: () => void = () => {};
+    const cancelProviderOperations = vi.fn(() => 1);
+    const waitForProviderOperations = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWait = resolve;
+        }),
+    );
+    const { guard, quit, showConfirmation } = makeGuard({
+      providerOperationStatus: () => ({ activeCount: 1, cancellable: true }),
+      cancelProviderOperations,
+      waitForProviderOperations,
+      confirmation: async () => "cancel-provider-and-quit",
+    });
+    const event = makeEvent();
+
+    guard.handleBeforeQuit(event, null);
+
+    await vi.waitFor(() =>
+      expect(waitForProviderOperations).toHaveBeenCalledOnce(),
+    );
+    expect(showConfirmation).toHaveBeenCalledWith(null, "provider-cancellable");
+    expect(cancelProviderOperations).toHaveBeenCalledOnce();
+    expect(quit).not.toHaveBeenCalled();
+
+    releaseWait();
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+    expect(guard.isQuitApproved).toBe(true);
+  });
+
+  it("waits for non-cancellable secure storage before quitting", async () => {
+    let releaseWait: () => void = () => {};
+    const waitForProviderOperations = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWait = resolve;
+        }),
+    );
+    const { guard, quit, showConfirmation } = makeGuard({
+      providerOperationStatus: () => ({ activeCount: 1, cancellable: false }),
+      waitForProviderOperations,
+      confirmation: async () => "wait-and-quit",
+    });
+
+    guard.handleBeforeQuit(makeEvent(), null);
+
+    await vi.waitFor(() =>
+      expect(waitForProviderOperations).toHaveBeenCalledOnce(),
+    );
+    expect(showConfirmation).toHaveBeenCalledWith(null, "provider-waiting");
+    expect(quit).not.toHaveBeenCalled();
+
+    releaseWait();
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
   });
 });
