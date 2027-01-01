@@ -492,7 +492,33 @@ untouched. Website and Platform were not changed.
 - Desktop documentation is in commit `de5bd37`; no Website/Platform
   dependency, push, merge, release, or deployment.
 
-Next, improve interview-specific planning for coding and system-design
-questions if the existing archetypes do not already support them. The
+The coding and system-design planning increment is recorded below. The
 original Download-page refinement files remain **BLOCKED — awaiting user
 upload**.
+
+## Desktop continuation — coding and system-design answer plans (2027-01-01)
+
+Desktop is on `feat/desktop-premium-experience` at
+`b7184dc672334f5ba5beeb92d2fa629c8238b060`, fourteen commits ahead of its
+upstream. Existing unrelated Desktop worktree changes remain untouched.
+Website and Platform were not changed in this increment.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Desktop commit `163b661` adds coding-exercise question recognition and
+  dedicated `CODING_APPROACH` and `SYSTEM_DESIGN` answer frameworks.
+- Coding guidance covers clarification, approach, walkthrough, complexity,
+  and edge cases/tests. System-design guidance covers requirements,
+  interfaces/data model, architecture, scaling/failure handling, and trade-offs.
+- The domain-aware planner now preserves these question-specific frameworks
+  instead of replacing them with a domain default. Commit `48ca815` adds tests
+  confirming both frameworks reach the AI prompt.
+- Planning/domain tests passed: 3 files / 28 tests; runtime prompt test passed:
+  1 test. Electron build and changed-file ESLint passed. No real provider,
+  packaged application, or live interview was used.
+- Desktop documentation is in commit `b7184dc`; no push, merge, release, or
+  deployment was performed.
+
+Semantic paraphrase retrieval, additional interview archetypes, and live
+verification remain outstanding. Original Download-page refinement files
+remain **BLOCKED — awaiting user upload**.
