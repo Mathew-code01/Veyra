@@ -212,6 +212,84 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
     }
   });
 
+  it("uses only bounded recent answers from the same session for interview continuity", async () => {
+    databasePath = await createTestDatabase();
+    insertProfile("profile-1");
+
+    let prompt = "";
+    const aiManager = makeMockAiManager({
+      generate: async (_provider, request) => {
+        prompt = request.messages[1].content;
+        return {
+          type: "text_generation",
+          text: "Build on the candidate's recent answer without repeating it.",
+          metadata: { provider: "mock", model: "mock-model", requestId: request.requestId, latencyMs: 5 },
+        };
+      },
+    });
+    const runtime = new UnifiedInterviewRuntime({
+      interviewIntelligence: new InterviewIntelligence(),
+      sessionRepository: new SessionRepository(),
+      questionRepository: new QuestionRepository(),
+      answerRepository: new AnswerRepository(),
+      aiManager,
+      resolveProfileId: () => "profile-1",
+      retrieveCandidateContext: async () => [],
+    });
+    const session = await runtime.createSession({ profileId: "profile-1", mode: "practice" });
+    const otherSession = await runtime.createSession({ profileId: "profile-1", mode: "practice" });
+    await runtime.startSession(session.sessionId);
+    await runtime.startSession(otherSession.sessionId);
+
+    const exchanges = [
+      ["Tell me about an older project.", "OLDER_ANSWER_DO_NOT_INCLUDE"],
+      ["How did you handle the incident?", "RECENT_ANSWER_ALPHA"],
+      [
+        "What did you do to improve latency?",
+        `RECENT_ANSWER_BETA ${"detail ".repeat(120)}TRUNCATED_HISTORY_SENTINEL`,
+      ],
+    ] as const;
+    for (const [questionText, answerText] of exchanges) {
+      const question = await runtime.processQuestion({
+        sessionId: session.sessionId,
+        text: questionText,
+        source: "typed",
+      });
+      await runtime.submitAnswer({
+        sessionId: session.sessionId,
+        questionId: question.questionId!,
+        answerText,
+      });
+    }
+
+    const unrelatedQuestion = await runtime.processQuestion({
+      sessionId: otherSession.sessionId,
+      text: "Tell me about a different project.",
+      source: "typed",
+    });
+    await runtime.submitAnswer({
+      sessionId: otherSession.sessionId,
+      questionId: unrelatedQuestion.questionId!,
+      answerText: "OTHER_SESSION_ANSWER_DO_NOT_INCLUDE",
+    });
+
+    await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "How would you explain that latency improvement to this interviewer?",
+      source: "typed",
+      generateAI: true,
+    });
+
+    expect(prompt).toContain("Recent completed exchanges (candidate self-reports; continuity only)");
+    expect(prompt).toContain("How did you handle the incident?");
+    expect(prompt).toContain("RECENT_ANSWER_ALPHA");
+    expect(prompt).toContain("What did you do to improve latency?");
+    expect(prompt).toContain("RECENT_ANSWER_BETA");
+    expect(prompt).not.toContain("OLDER_ANSWER_DO_NOT_INCLUDE");
+    expect(prompt).not.toContain("OTHER_SESSION_ANSWER_DO_NOT_INCLUDE");
+    expect(prompt).not.toContain("TRUNCATED_HISTORY_SENTINEL");
+  });
+
   it("supports pause, resume, cancellation and enforces profile isolation", async () => {
     databasePath = await createTestDatabase();
     insertProfile("profile-1");
