@@ -4,7 +4,7 @@
 - **Runtime:** `core/interview/runtime/UnifiedInterviewRuntime.ts`
 - **Intelligence:** reuses `core/interview/services/InterviewIntelligence.ts` (domain classification, question understanding, answer planning/evaluation, communication feedback, follow-ups) and `core/conversation/services/ConversationAnalyzer.ts`.
 - **Persistence:** `SessionRepository`, `QuestionRepository`, `AnswerRepository`, optional `MemoryRepository` (SQLite/profile-scoped). Session settings store additive runtime metadata (`interviewMode`, `candidateId`, `cancellationReason`).
-- **Context/evidence:** optional `ContextManager` query + injected `retrieveCandidateContext(profileId,candidateId,query)` hook + memory search; results surfaced as typed evidence with provenance (`candidateEvidenceIds`, `memoryIds`, `contextIds`, `factsGrounded`, assumptions, missing information).
+- **Context/evidence:** optional `ContextManager` query + injected `retrieveCandidateContext(profileId,candidateId,query)` hook + memory search; results surfaced as typed evidence with provenance (`candidateEvidenceIds`, `memoryIds`, `contextIds`, `factsGrounded`, assumptions, missing information). Candidate records are selected against the current question by `CandidateEvidenceSelector` (six by default, up to eight); selected evidence keeps its verification/confidence labels and IDs. This selector is deterministic lexical matching, not semantic retrieval, so paraphrases may be missed. Candidate retrieval failures surface as `CONTEXT_LOOKUP_FAILED` rather than silently omitting candidate evidence.
 - **AI boundary:** optional injected `AIManager.generate` (local/BYOK/cloud routing owned by existing AI/policy layers). Runtime never makes paid/provider calls directly in tests; failures/timeouts returned as unavailable (no silent fallback).
 
 ## Lifecycle
@@ -18,6 +18,11 @@
 - **Lifecycle:** `desktop/main/appLifecycle.ts` constructs `UnifiedInterviewRuntime` with shared repos/intelligence/memory/context/AI manager and registers IPC.
 - **Preload:** `window.veyra.runtime.*` and `window.veyra.practice.*` in `desktop/preload/api.ts`/`types.ts`.
 - **UI:** `InterviewSetup`/`Preparation` create+start sessions; `QuestionPractice` uses practice engine IPC for adaptive Q/A/eval/report; `LiveInterview` submits typed/transcript text to runtime and shows grounded guidance/provenance with explicit user-initiated audio/capture controls; `History`/`SessionDetails` read persisted sessions/reports.
+
+## Candidate evidence selection — 2027-01-01
+- Current interview questions now filter candidate records in both interview preparation and the live runtime instead of placing the full candidate context into each request.
+- Focused verification: 4 test files / 14 tests passed; Desktop typecheck, changed-file ESLint, Electron build, and `git diff --check` passed.
+- This is implemented but not live-verified with a packaged interview. Retrieval remains lexical; semantic retrieval and paraphrase matching are still limitations.
 
 ## Server/cloud contract (Phase 10)
 - `POST /api/v1/interview/execute` in `server/src/app.ts`: authenticated, strict schema, explicit `externalProcessingConsent`, idempotency, BYOK/secret-field rejection, fail-closed 503 when `interviewGateway` DI not configured. Gateway types in `server/src/cloudGateway.ts`.
