@@ -519,6 +519,43 @@ Website and Platform were not changed in this increment.
 - Desktop documentation is in commit `b7184dc`; no push, merge, release, or
   deployment was performed.
 
+## Desktop continuation — provider setup shutdown protection (2027-01-01)
+
+Desktop is on `feat/desktop-premium-experience` at
+`a0b4dd6b5763cf1612988e408cbfde70ad246116`. Unrelated pre-existing Desktop
+changes remain unstaged and untouched. The Website Download page remains
+unchanged; its original refinement files are still **BLOCKED — awaiting user
+upload**.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- A main-process `ProviderOperationTracker` now tracks credential replacement
+  validation and saved-credential health checks by active profile/provider.
+  Duplicate checks are rejected. Validation receives an `AbortSignal`;
+  operations become non-cancellable before secure credential storage begins.
+- The main-process close guard now distinguishes provider validation from
+  secure storage. Users can keep setting up, minimise the dashboard, cancel
+  cancellable validation and quit, or wait for validation/storage before
+  quitting. Shutdown stops accepting new provider operations and waits for
+  active ones to settle.
+- A cancelled or failed replacement is not written to the secure credential
+  store, preserving the previously stored credential. Cancellation is
+  reported as unverified, never as a connected provider. Unsaved key drafts
+  are not persisted in plaintext.
+- Existing onboarding step/mode progress remains renderer-local
+  `localStorage`; this increment does not add general onboarding recovery,
+  unsaved-form recovery, or crash recovery.
+- Focused lifecycle/provider tests — PASS, 3 files / 30 tests;
+  `npm run typecheck` — PASS; changed-file ESLint — PASS; Electron
+  main/preload build — PASS. No packaged Windows installer, real provider
+  credential, live interview, or rendered close-dialog interaction was tested.
+- Commit `a0b4dd6` is a Desktop-only change. No Website or Platform
+  dependency, merge, release, deployment, or live-data change.
+
+Next: verify the Windows packaged application and actual dialog/overlay
+behaviour in an authorized test environment, then continue onboarding and
+crash-recovery work without persisting secrets.
+
 Semantic paraphrase retrieval, additional interview archetypes, and live
 verification remain outstanding. Original Download-page refinement files
 remain **BLOCKED — awaiting user upload**.
