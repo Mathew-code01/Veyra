@@ -200,12 +200,29 @@ describe("UnifiedInterviewRuntime (Phase 9)", () => {
       source: "typed",
       generateAI: true,
     });
+    await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Design a resilient distributed system for processing payments at scale.",
+      source: "typed",
+      generateAI: true,
+    });
+    await runtime.processQuestion({
+      sessionId: session.sessionId,
+      text: "Given an integer array, write a function to return a pair that sums to a target and explain time and space complexity.",
+      source: "typed",
+      generateAI: true,
+    });
 
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(4);
     expect(prompts[0].user).toContain("Framework: STAR_L");
     expect(prompts[0].user).toContain("Situation:");
     expect(prompts[1].user).toContain("Framework: TET");
     expect(prompts[1].user).toContain("Technical Explanation:");
+    expect(prompts[2].user).toContain("Framework: SYSTEM_DESIGN");
+    expect(prompts[2].user).toContain("Requirements & Assumptions:");
+    expect(prompts[3].user).toContain("Framework: CODING_APPROACH");
+    expect(prompts[3].user).toContain("Complexity:");
+    expect(prompts[3].user).toContain("Edge Cases & Tests:");
     for (const prompt of prompts) {
       expect(prompt.system).toContain("attribute experience to the candidate only when supported");
       expect(prompt.user).toContain("Candidate evidence:\n(none provided)");
