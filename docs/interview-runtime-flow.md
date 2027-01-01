@@ -40,6 +40,12 @@
 - The full job description is deliberately omitted to avoid injecting an unbounded document into every request.
 - Focused tests verify restored session metadata and that the job description is not forwarded. Electron build and changed-file ESLint passed; no real provider or packaged interview was used.
 
+## Coding and system-design planning — 2027-01-01
+- Question understanding now recognizes coding exercises and system-design prompts instead of treating them as generic technical questions.
+- The answer planner provides distinct `CODING_APPROACH` (clarify, approach, walkthrough, complexity, edge cases) and `SYSTEM_DESIGN` (requirements, interfaces/data model, architecture, scaling/failures, trade-offs) structures.
+- `DomainAwarePlanner` preserves these question-specific frameworks rather than replacing them with the domain's generic preferred framework.
+- Focused planning and runtime-prompt tests cover both structures. The Electron build passed; no live model/provider was used.
+
 ## Server/cloud contract (Phase 10)
 - `POST /api/v1/interview/execute` in `server/src/app.ts`: authenticated, strict schema, explicit `externalProcessingConsent`, idempotency, BYOK/secret-field rejection, fail-closed 503 when `interviewGateway` DI not configured. Gateway types in `server/src/cloudGateway.ts`.
 
