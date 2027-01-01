@@ -522,3 +522,34 @@ Website and Platform were not changed in this increment.
 Semantic paraphrase retrieval, additional interview archetypes, and live
 verification remain outstanding. Original Download-page refinement files
 remain **BLOCKED — awaiting user upload**.
+
+## Desktop continuation — guarded close and graceful session shutdown
+
+Desktop implementation is on `feat/desktop-premium-experience`; this increment
+builds on the pushed `b7184dc` state. Existing unrelated Desktop working-tree
+changes remain untouched.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Main-process close protection now checks persisted active sessions on both
+  main-window close and Electron `before-quit`. With no active session, existing
+  close behaviour remains unchanged. If session status cannot be read, Veyra
+  fails closed and asks the user rather than assuming it is safe to quit.
+- The native confirmation offers keep open, minimise the dashboard while the
+  independent overlay remains available, or explicitly stop assistance and
+  quit. Confirmation temporarily hides a visible overlay so it cannot obscure
+  the native dialog; cancelling or minimising restores it.
+- Confirmed graceful shutdown awaits audio bridge and microphone resource
+  disposal, then atomically changes persisted active sessions to `paused`
+  without marking them completed. Live audio does not resume automatically.
+- Focused verification: 4 test files / 24 tests pass; `npm run typecheck`,
+  `npm run build:electron`, changed-file ESLint, and `git diff --check` pass.
+  The tests cover no active work, cancellation, minimising, explicit quit,
+  duplicate close requests, unreadable session state, paused session
+  persistence, and awaited audio bridge disposal.
+- No packaged installer, physical microphone, real provider, or live interview
+  was tested. Onboarding persistence, provider-verification cancellation,
+  unsaved-form protection, crash recovery, readiness checks, and additional
+  interview strategies remain **NOT STARTED** in this increment.
+- The Website and Platform were not changed. Original Download-page refinement
+  files remain **BLOCKED — awaiting user upload**. No release or deployment.
