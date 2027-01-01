@@ -525,9 +525,9 @@ remain **BLOCKED — awaiting user upload**.
 
 ## Desktop continuation — guarded close and graceful session shutdown
 
-Desktop implementation is on `feat/desktop-premium-experience`; this increment
-builds on the pushed `b7184dc` state. Existing unrelated Desktop working-tree
-changes remain untouched.
+Desktop implementation is committed as `7be6338` and pushed to
+`feat/desktop-premium-experience`, building on the pushed `b7184dc` state.
+Existing unrelated Desktop working-tree changes remain untouched.
 
 **Status: IMPLEMENTED — NOT LIVE VERIFIED.**
 
