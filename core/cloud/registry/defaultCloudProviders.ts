@@ -43,6 +43,7 @@ import { OpenRouterProvider } from "../providers/OpenRouter/OpenRouterProvider";
 import { HuggingFaceProvider } from "../providers/HuggingFace/HuggingFaceProvider";
 import { OpenAIProvider } from "../providers/OpenAI/OpenAIProvider";
 import { AnthropicProvider } from "../providers/Anthropic/AnthropicProvider";
+import { DeepSeekProvider } from "../providers/DeepSeek/DeepSeekProvider";
 
 // ============================================================================
 // TYPES
@@ -419,6 +420,27 @@ export function createDefaultCloudProviders(
     });
 
     providers.push(new MistralProvider(config, dependencies));
+  }
+
+  // ==========================================================================
+  // DEEPSEEK
+  // ==========================================================================
+
+  if (allowUnconfigured || hasEnvironmentVariable("DEEPSEEK_API_KEY")) {
+    const config = createProviderConfig({
+      id: "deepseek",
+      name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com",
+      credentialReference: "DEEPSEEK_API_KEY",
+      timeoutMs,
+      maxRetries,
+      defaultModels: {
+        text_generation: "deepseek-flash",
+        vision: "deepseek-flash",
+      },
+    });
+
+    providers.push(new DeepSeekProvider(config, dependencies));
   }
 
   // ==========================================================================

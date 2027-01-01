@@ -35,7 +35,8 @@ export interface DefaultCloudModel {
     | "openrouter"
     | "huggingface"
     | "openai"
-    | "anthropic";
+    | "anthropic"
+    | "deepseek";
 
   readonly name: string;
 
@@ -428,6 +429,36 @@ export const DEFAULT_CLOUD_MODELS: readonly DefaultCloudModel[] =
       production: true,
 
       notes: "Llama model accessed through OpenRouter.",
+    },
+
+    // ========================================================================
+    // DEEPSEEK
+    // ========================================================================
+
+    {
+      id: "deepseek-flash",
+      providerId: "deepseek",
+      name: "DeepSeek Flash",
+      capabilities: [
+        "text_generation",
+        "streaming",
+        "vision",
+        "structured_output",
+      ],
+      default: true,
+      production: true,
+      contextWindow: 1_000_000,
+      notes: "DeepSeek V4.1 Flash; vision and JSON output are provider-documented.",
+    },
+
+    {
+      id: "deepseek-v4-pro",
+      providerId: "deepseek",
+      name: "DeepSeek V4 Pro",
+      capabilities: ["text_generation", "streaming", "structured_output"],
+      production: true,
+      contextWindow: 1_000_000,
+      notes: "DeepSeek V4 Pro; vision is not supported by this model.",
     },
 
     // ========================================================================

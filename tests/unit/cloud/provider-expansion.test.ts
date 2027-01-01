@@ -6,6 +6,7 @@ import { sanitizeProviderError } from "../../../core/cloud/CloudProviderSupport"
 import type { CloudCredentialResolver } from "../../../core/cloud/CloudCredential";
 import { AnthropicProvider } from "../../../core/cloud/providers/Anthropic/AnthropicProvider";
 import { CerebrasProvider } from "../../../core/cloud/providers/Cerebras/CerebrasProvider";
+import { DeepSeekProvider } from "../../../core/cloud/providers/DeepSeek/DeepSeekProvider";
 import { GroqProvider } from "../../../core/cloud/providers/Groq/GroqProvider";
 import { OpenAIProvider } from "../../../core/cloud/providers/OpenAI/OpenAIProvider";
 import { createDefaultCloudProviders } from "../../../core/cloud/registry/defaultCloudProviders";
@@ -16,7 +17,7 @@ const resolver: CloudCredentialResolver = {
 };
 
 function providerConfig(
-  id: "anthropic" | "openai" | "cerebras" | "groq",
+  id: "anthropic" | "openai" | "cerebras" | "groq" | "deepseek",
   baseUrl: string,
   model: string,
 ): CloudProviderConfig {
@@ -65,6 +66,308 @@ describe("provider-specific OpenAI and Anthropic adapters", () => {
 
     await expect(cerebras.execute(request)).rejects.toMatchObject({ code: "UNSUPPORTED" });
     await expect(groq.execute(request)).rejects.toMatchObject({ code: "UNSUPPORTED" });
+  });
+
+  describe("DeepSeek provider adapter", () => {
+    function createDeepSeekProvider(http: Partial<CloudHttpClient>) {
+      return new DeepSeekProvider(
+        providerConfig(
+          "deepseek",
+          "https://api.deepseek.com",
+          "deepseek-flash",
+        ),
+        {
+          http: http as CloudHttpClient,
+          credentialResolver: resolver,
+        },
+      );
+    }
+
+    it("registers curated DeepSeek models with tool calling disabled", () => {
+      const provider = createDefaultCloudProviders({ allowUnconfigured: true }).find(
+        (candidate) => candidate.id === "deepseek",
+      );
+
+      expect(provider).toBeDefined();
+      expect(provider?.config.defaultModels?.text_generation).toBe("deepseek-flash");
+      expect(provider?.models.map((model) => model.modelId)).toEqual([
+        "deepseek-flash",
+        "deepseek-v4-pro",
+      ]);
+      expect(provider?.capabilities.toolCalling).toBe(false);
+    });
+
+    it("discovers authenticated models and preserves verified metadata", async () => {
+      const provider = createDeepSeekProvider({
+        json: vi.fn().mockResolvedValue({
+          object: "list",
+          data: [
+            {
+              id: "deepseek-flash",
+              name: "DeepSeek Flash",
+              context_window: 1_000_000,
+              max_output_tokens: 393_216,
+            },
+            {
+              id: "account-custom-model",
+              name: "Custom account model",
+              context_window: 32_000,
+            },
+          ],
+        }),
+      });
+
+      const discovered = await provider.discoverModelsWithCredential(
+        "account-test-key",
+      );
+      provider.acceptDiscoveredModels(discovered);
+
+      expect(discovered).toEqual([
+        {
+          modelId: "deepseek-flash",
+          displayName: "DeepSeek Flash",
+          contextWindow: 1_000_000,
+          maxOutputTokens: 393_216,
+        },
+        {
+          modelId: "account-custom-model",
+          displayName: "Custom account model",
+          contextWindow: 32_000,
+        },
+      ]);
+      expect(
+        provider.models.find((model) => model.modelId === "deepseek-flash"),
+      ).toMatchObject({
+        contextWindow: 1_000_000,
+        maxOutputTokens: 393_216,
+        capabilities: { textGeneration: true, vision: true },
+      });
+      expect(
+        provider.models.find((model) => model.modelId === "account-custom-model"),
+      ).toMatchObject({
+        production: false,
+        capabilities: { textGeneration: false, streaming: false },
+      });
+    });
+
+    it("refreshes the provider cache when discovery is explicitly requested", async () => {
+      const http = {
+        json: vi.fn()
+          .mockResolvedValueOnce({ data: [{ id: "deepseek-flash" }] })
+          .mockResolvedValueOnce({ data: [{ id: "deepseek-v4-pro" }] }),
+      };
+      const provider = createDeepSeekProvider(http);
+
+      await provider.discoverModels();
+      const refreshed = await provider.discoverModels();
+
+      expect(http.json).toHaveBeenCalledTimes(2);
+      expect(refreshed.map((model) => model.modelId)).toEqual(["deepseek-v4-pro"]);
+    });
+
+    it("uses authenticated model discovery before chat completion", async () => {
+      const http = {
+        json: vi.fn()
+          .mockResolvedValueOnce({
+            data: [{ id: "deepseek-flash", context_window: 1_000_000 }],
+          })
+          .mockResolvedValueOnce({
+            id: "chatcmpl_test",
+            choices: [
+              {
+                message: { content: "Interview answer" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: {
+              prompt_tokens: 20,
+              completion_tokens: 7,
+              total_tokens: 27,
+            },
+          }),
+      };
+      const provider = createDeepSeekProvider(http);
+
+      await expect(
+        provider.execute({
+          type: "text_generation",
+          messages: [{ role: "user", content: "Help me prepare." }],
+          options: { maxOutputTokens: 128, responseFormat: "json" },
+        }),
+      ).resolves.toMatchObject({
+        providerId: "deepseek",
+        model: "deepseek-flash",
+        text: "Interview answer",
+        usage: { inputTokens: 20, outputTokens: 7, totalTokens: 27 },
+      });
+      expect(http.json).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          url: "https://api.deepseek.com/models",
+          headers: expect.objectContaining({
+            Authorization: "Bearer provider-test-key",
+          }),
+        }),
+      );
+      expect(http.json).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          url: "https://api.deepseek.com/chat/completions",
+          body: expect.objectContaining({
+            model: "deepseek-flash",
+            max_tokens: 128,
+            response_format: { type: "json_object" },
+            messages: [{ role: "user", content: "Help me prepare." }],
+          }),
+        }),
+      );
+    });
+
+    it("rejects unreviewed and account-removed models without substituting", async () => {
+      const http = {
+        json: vi.fn().mockResolvedValue({
+          data: [{ id: "deepseek-v4-pro" }],
+        }),
+      };
+      const provider = createDeepSeekProvider(http);
+
+      await expect(
+        provider.execute({
+          type: "text_generation",
+          model: "account-custom-model",
+          messages: [{ role: "user", content: "Hello" }],
+        }),
+      ).rejects.toMatchObject({ code: "MODEL_UNSUPPORTED" });
+
+      await expect(
+        provider.execute({
+          type: "text_generation",
+          model: "deepseek-flash",
+          messages: [{ role: "user", content: "Hello" }],
+        }),
+      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+      expect(http.json).toHaveBeenCalledTimes(1);
+    });
+
+    it("parses streamed deltas, usage and completion", async () => {
+      const http = {
+        json: vi.fn().mockResolvedValue({
+          data: [{ id: "deepseek-flash" }],
+        }),
+        raw: vi.fn().mockResolvedValue(
+          new Response(
+            [
+              'data: {"choices":[{"delta":{"content":"Ready"},"finish_reason":null}]}',
+              "",
+              'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":1,"total_tokens":5}}',
+              "",
+              "data: [DONE]",
+              "",
+              "",
+            ].join("\n"),
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+        ),
+      };
+      const provider = createDeepSeekProvider(http);
+      const events = [];
+      for await (const event of provider.stream({
+        type: "text_generation",
+        messages: [{ role: "user", content: "Prepare me." }],
+      })) {
+        events.push(event);
+      }
+
+      expect(events.map((event) => event.type)).toEqual([
+        "text_delta",
+        "usage",
+        "done",
+      ]);
+      expect(events[0].data).toEqual({ text: "Ready" });
+      expect(events[1].data).toEqual({
+        inputTokens: 4,
+        outputTokens: 1,
+        totalTokens: 5,
+      });
+      expect(http.raw).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: "https://api.deepseek.com/chat/completions",
+          body: expect.stringContaining('"stream":true'),
+        }),
+      );
+    });
+
+    it("cancels an active response stream", async () => {
+      const http = {
+        json: vi.fn().mockResolvedValue({
+          data: [{ id: "deepseek-flash" }],
+        }),
+        raw: vi.fn().mockResolvedValue(
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    'data: {"choices":[{"delta":{"content":"Ready"},"finish_reason":null}]}\n\n',
+                  ),
+                );
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+        ),
+      };
+      const provider = createDeepSeekProvider(http);
+      const stream = provider.stream({
+        type: "text_generation",
+        messages: [{ role: "user", content: "Prepare me." }],
+      });
+      const iterator = stream[Symbol.asyncIterator]();
+
+      await expect(iterator.next()).resolves.toMatchObject({
+        done: false,
+        value: { type: "text_delta", data: { text: "Ready" } },
+      });
+      stream.cancel();
+      await expect(iterator.next()).resolves.toMatchObject({ done: true });
+    });
+
+    it("does not advertise tool calling or send unsupported tool requests", async () => {
+      const provider = createDeepSeekProvider({});
+      expect(provider.capabilities.toolCalling).toBe(false);
+      await expect(
+        provider.execute({
+          type: "text_generation",
+          messages: [{ role: "user", content: "Use a tool." }],
+          options: { tools: [{ name: "lookup" }] },
+        }),
+      ).rejects.toMatchObject({ code: "UNSUPPORTED" });
+    });
+
+    it("sanitizes authentication failures from generation", async () => {
+      const http = {
+        json: vi.fn()
+          .mockResolvedValueOnce({ data: [{ id: "deepseek-flash" }] })
+          .mockRejectedValueOnce(
+            new CloudError(
+              "401 invalid key provider-test-key",
+              "UNAUTHORIZED",
+              { statusCode: 401 },
+            ),
+          ),
+      };
+      const provider = createDeepSeekProvider(http);
+
+      await expect(
+        provider.execute({
+          type: "text_generation",
+          messages: [{ role: "user", content: "Hello" }],
+        }),
+      ).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+        message: expect.not.stringContaining("provider-test-key"),
+      });
+    });
   });
 
   it("redacts provider error bodies and makes billing restrictions non-retryable", () => {

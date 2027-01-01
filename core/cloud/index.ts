@@ -145,3 +145,5 @@ export { HuggingFaceProvider } from "./providers/HuggingFace/HuggingFaceProvider
 export { OpenAIProvider } from "./providers/OpenAI/OpenAIProvider";
 
 export { AnthropicProvider } from "./providers/Anthropic/AnthropicProvider";
+
+export { DeepSeekProvider } from "./providers/DeepSeek/DeepSeekProvider";
