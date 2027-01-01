@@ -79,6 +79,22 @@ const ARCHETYPE_PATTERNS: Readonly<Array<{ archetype: QuestionArchetype; pattern
     ],
   },
   {
+    archetype: "system_design",
+    patterns: [
+      /\b(?:system design|architecture interview)\b/i,
+      /\b(?:design|architect|scale)\b.{0,80}\b(?:system|service|platform|architecture|application|api|database)\b/i,
+      /\b(?:distributed|high-availability|high availability)\s+(?:system|service|architecture)\b/i,
+    ],
+  },
+  {
+    archetype: "coding_exercise",
+    patterns: [
+      /\b(?:coding challenge|algorithmic challenge|write code|write a function|implement a function|code a solution)\b/i,
+      /\b(?:implement|write|code)\b.{0,80}\b(?:array|list|tree|graph|function|method|algorithm|solution)\b/i,
+      /\b(?:time|space) complexity\b/i,
+    ],
+  },
+  {
     archetype: "technical_explanation",
     patterns: [
       /\b(?:how does .* work|explain the difference between|what is the purpose of|technical concept|deep dive into)\b/i,
@@ -207,6 +223,8 @@ export class QuestionUnderstandingEngine {
         return "experience_based";
       case "technical_explanation":
       case "role_knowledge":
+      case "system_design":
+      case "coding_exercise":
         return "knowledge_based";
       case "case_study":
         return "case_recommendation";
@@ -267,6 +285,16 @@ export class QuestionUnderstandingEngine {
       case "technical_explanation":
         competencies.add("Domain Expertise");
         competencies.add("Technical Communication");
+        break;
+      case "system_design":
+        competencies.add("Architecture & System Design");
+        competencies.add("Scalability & Reliability");
+        competencies.add("Technical Trade-off Analysis");
+        break;
+      case "coding_exercise":
+        competencies.add("Algorithmic Problem Solving");
+        competencies.add("Correctness & Edge Cases");
+        competencies.add("Complexity Analysis");
         break;
       case "problem_solving":
         competencies.add("Structured Problem Solving");
@@ -382,6 +410,12 @@ export class QuestionUnderstandingEngine {
     }
     if (archetype === "technical_explanation") {
       return "Test technical depth and ability to communicate complex concepts clearly.";
+    }
+    if (archetype === "system_design") {
+      return "Assess requirements framing, architecture, scalability, reliability, and trade-off reasoning.";
+    }
+    if (archetype === "coding_exercise") {
+      return "Assess problem clarification, algorithm selection, correctness, complexity, and edge-case handling.";
     }
     return `Evaluate candidate's capability in ${competencies.slice(0, 2).join(" and ")} through structured response.`;
   }

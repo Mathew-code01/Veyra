@@ -69,6 +69,8 @@ export const ANSWER_FRAMEWORKS = [
   "TET",  // Technical Explanation -> Example -> Trade-offs
   "CAR_RISKS", // Case Analysis -> Recommendation -> Risks & Mitigations
   "DOMAIN_REASONING", // Domain-specific professional reasoning
+  "CODING_APPROACH", // Clarify -> Approach -> Complexity -> Edge Cases
+  "SYSTEM_DESIGN", // Requirements -> Architecture -> Scale -> Trade-offs
 ] as const;
 
 export type AnswerFramework = (typeof ANSWER_FRAMEWORKS)[number];
@@ -108,6 +110,7 @@ export const QUESTION_ARCHETYPES = [
   "cv_experience",
   "project_achievement",
   "system_design",
+  "coding_exercise",
   "code_review",
   "behavioral_and_competency",
   "general",

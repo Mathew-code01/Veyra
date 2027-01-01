@@ -55,6 +55,13 @@ export class AnswerPlanningEngine {
     understanding: QuestionUnderstanding,
     domain: InterviewDomain,
   ): AnswerFramework {
+    if (understanding.archetype === "system_design") {
+      return "SYSTEM_DESIGN";
+    }
+    if (understanding.archetype === "coding_exercise") {
+      return "CODING_APPROACH";
+    }
+
     // 1. Technical explanation or role knowledge
     if (understanding.archetype === "technical_explanation") {
       return "TET"; // Technical Explanation -> Example -> Trade-offs
@@ -112,6 +119,64 @@ export class AnswerPlanningEngine {
     const topEvidence = evidenceItems[0]?.text ?? "";
 
     switch (framework) {
+      case "CODING_APPROACH":
+        return [
+          {
+            phase: "Clarify Inputs & Constraints",
+            instruction: "Confirm input/output shape, constraints, and expected behavior before choosing an algorithm.",
+            keyTalkingPoints: ["Ask about empty, invalid, duplicate, or unusually large inputs.", "State any assumptions explicitly."],
+          },
+          {
+            phase: "Choose an Approach",
+            instruction: "Explain a straightforward approach, then improve it with suitable data structures and invariants.",
+            keyTalkingPoints: ["Compare time/space trade-offs and explain why the chosen approach fits the constraints."],
+          },
+          {
+            phase: "Walk Through the Solution",
+            instruction: "Trace the algorithm on a small example and explain the important implementation decisions.",
+            keyTalkingPoints: ["Keep the explanation synchronized with the code and verify each step."],
+          },
+          {
+            phase: "Complexity",
+            instruction: "State and justify time and auxiliary-space complexity.",
+            keyTalkingPoints: ["Account for the dominant operations and any extra data structures."],
+          },
+          {
+            phase: "Edge Cases & Tests",
+            instruction: "Check boundary cases and describe tests that would catch likely failures.",
+            keyTalkingPoints: ["Include empty or minimal inputs, duplicates, boundaries, and a representative normal case."],
+          },
+        ];
+
+      case "SYSTEM_DESIGN":
+        return [
+          {
+            phase: "Requirements & Assumptions",
+            instruction: "Clarify users, core use cases, quality goals, and constraints before drawing components.",
+            keyTalkingPoints: ["Separate functional from non-functional requirements.", "State scale, latency, availability, and consistency assumptions."],
+          },
+          {
+            phase: "Interfaces & Data Model",
+            instruction: "Define the main APIs, entities, and consistency needs that shape the design.",
+            keyTalkingPoints: ["Explain important read/write paths and data ownership."],
+          },
+          {
+            phase: "High-Level Architecture",
+            instruction: "Describe the main components and trace a representative request or event through them.",
+            keyTalkingPoints: ["Explain component responsibilities and where state is stored."],
+          },
+          {
+            phase: "Scaling & Failure Handling",
+            instruction: "Address bottlenecks, load growth, partial failures, recovery, and observability.",
+            keyTalkingPoints: ["Describe relevant caching, partitioning, redundancy, retries, and failure boundaries."],
+          },
+          {
+            phase: "Trade-offs & Evolution",
+            instruction: "Compare viable alternatives and explain how the design would evolve as requirements change.",
+            keyTalkingPoints: ["Tie each trade-off to an explicit requirement rather than claiming a universally best design."],
+          },
+        ];
+
       case "STAR":
       case "STAR_L": {
         const steps: AnswerPlanStep[] = [

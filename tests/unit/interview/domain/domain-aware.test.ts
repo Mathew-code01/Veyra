@@ -62,6 +62,38 @@ describe("Domain-aware planning and evaluation (Phase 16)", () => {
     expect(["TET", "STAR", "PAR", "CAR"]).toContain(sePlan.framework);
   });
 
+  it("uses dedicated structures for coding and system-design questions", () => {
+    const codingUnderstanding = understand(
+      "Given an integer array, write a function to return a pair that sums to a target and explain time and space complexity.",
+    );
+    const codingPlan = planner.plan({
+      understanding: codingUnderstanding,
+      domainId: "software_engineering",
+      evidence: [],
+    });
+
+    expect(codingUnderstanding.archetype).toBe("coding_exercise");
+    expect(codingPlan.framework).toBe("CODING_APPROACH");
+    expect(codingPlan.structure).toContain("Clarify Inputs & Constraints");
+    expect(codingPlan.structure).toContain("Complexity");
+    expect(codingPlan.structure).toContain("Edge Cases & Tests");
+
+    const designUnderstanding = understand(
+      "Design a resilient distributed system for processing payments at scale.",
+    );
+    const designPlan = planner.plan({
+      understanding: designUnderstanding,
+      domainId: "software_engineering",
+      evidence: [],
+    });
+
+    expect(designUnderstanding.archetype).toBe("system_design");
+    expect(designPlan.framework).toBe("SYSTEM_DESIGN");
+    expect(designPlan.structure).toContain("Requirements & Assumptions");
+    expect(designPlan.structure).toContain("Scaling & Failure Handling");
+    expect(designPlan.structure).toContain("Trade-offs & Evolution");
+  });
+
   it("the same answer yields domain-weighted evaluations", () => {
     const understanding = understand(
       "Describe a technical challenge you overcame.",

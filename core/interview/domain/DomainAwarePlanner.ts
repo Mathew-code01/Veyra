@@ -41,14 +41,18 @@ export class DomainAwarePlanner {
 
   public plan(input: DomainAwarePlanInput): DomainAnswerPlan {
     const domain = this.registry.get(input.domainId as any);
-    const framework = domain?.answerFrameworks[0] ?? "STAR";
-
     const plan = this.planner.plan(
       input.understanding,
       input.domainId as any,
       input.evidence,
       input.responseMode as any,
     );
+    const questionSpecificFramework =
+      input.understanding.archetype === "coding_exercise" ||
+      input.understanding.archetype === "system_design";
+    const framework = questionSpecificFramework
+      ? plan.framework
+      : domain?.answerFrameworks[0] ?? "STAR";
 
     const domainTalkingPoints = domain?.typicalTalkingPoints ?? [];
     const talkingPoints = [

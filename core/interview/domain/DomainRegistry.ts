@@ -92,8 +92,8 @@ export function buildDefaultRegistry(): DomainRegistry {
         competency("debugging", "Debugging & Troubleshooting", "Identifying and resolving defects."),
         competency("testing", "Testing & Quality", "Ensuring correctness through tests."),
       ],
-      questionArchetypes: ["technical_explanation", "problem_solving", "system_design", "code_review", "general"],
-      answerFrameworks: ["TET", "STAR", "PAR", "CAR"],
+      questionArchetypes: ["technical_explanation", "problem_solving", "system_design", "coding_exercise", "code_review", "general"],
+      answerFrameworks: ["TET", "STAR", "PAR", "CAR", "CODING_APPROACH", "SYSTEM_DESIGN"],
       evaluationCriteria: [
         "technical_accuracy",
         "solution_approach",
