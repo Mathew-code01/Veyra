@@ -72,6 +72,18 @@ export const ONBOARDING_MODES: readonly OnboardingMode[] = Object.freeze([
 
 export const SETUP_COMPLETE_KEY = "veyra.firstLaunch.setupComplete";
 export const MODE_PREFERENCE_KEY = "veyra.onboarding.modes";
+export const ONBOARDING_DRAFT_KEY = "veyra.onboarding.draft";
+const LEGACY_ONBOARDING_PROGRESS_KEY = "veyra:onboarding-step";
+const LEGACY_ONBOARDING_MODES_KEY = "veyra:onboarding-draft-modes";
+const ONBOARDING_DRAFT_VERSION = 1;
+
+type OnboardingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export interface OnboardingDraft {
+  readonly step: number;
+  readonly modes: readonly OnboardingMode[];
+  readonly updatedAt: number;
+}
 
 export interface OnboardingState {
   readonly step: number;
@@ -206,22 +218,151 @@ export function suggestedExecutionMode(
 }
 
 export function isSetupComplete(): boolean {
-  return typeof localStorage !== "undefined" && localStorage.getItem(SETUP_COMPLETE_KEY) === "true";
+  const storage = getOnboardingStorage();
+  if (!storage) return false;
+  try {
+    return storage.getItem(SETUP_COMPLETE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function readOnboardingDraft(
+  storage = getOnboardingStorage(),
+): OnboardingDraft | null {
+  if (!storage) return null;
+  try {
+    if (storage.getItem(SETUP_COMPLETE_KEY) === "true") return null;
+
+    const saved = storage.getItem(ONBOARDING_DRAFT_KEY);
+    if (saved) {
+      const parsed: unknown = JSON.parse(saved);
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !("version" in parsed) ||
+        parsed.version !== ONBOARDING_DRAFT_VERSION ||
+        !("step" in parsed) ||
+        typeof parsed.step !== "number" ||
+        !Number.isInteger(parsed.step) ||
+        parsed.step < 0 ||
+        parsed.step >= ONBOARDING_STEPS.length ||
+        !("modes" in parsed) ||
+        !("updatedAt" in parsed) ||
+        typeof parsed.updatedAt !== "number" ||
+        !Number.isFinite(parsed.updatedAt)
+      ) {
+        return null;
+      }
+      return {
+        step: parsed.step,
+        modes: normalizeModes(parsed.modes),
+        updatedAt: parsed.updatedAt,
+      };
+    }
+
+    const legacyStep = storage.getItem(LEGACY_ONBOARDING_PROGRESS_KEY);
+    const legacyModes = storage.getItem(LEGACY_ONBOARDING_MODES_KEY);
+    if (legacyStep === null && legacyModes === null) return null;
+    const stepValue = legacyStep === null ? 0 : Number(legacyStep);
+    const draft: OnboardingDraft = {
+      step: Number.isInteger(stepValue) ? clampStep(stepValue) : 0,
+      modes: parseModes(legacyModes),
+      updatedAt: Date.now(),
+    };
+    if (saveOnboardingDraft(draft, storage)) {
+      removeLegacyOnboardingDraft(storage);
+    }
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+export function saveOnboardingDraft(
+  draft: Pick<OnboardingDraft, "step" | "modes">,
+  storage = getOnboardingStorage(),
+): boolean {
+  if (!storage) return false;
+  const record = {
+    version: ONBOARDING_DRAFT_VERSION,
+    step: clampStep(draft.step),
+    modes: normalizeModes(draft.modes),
+    updatedAt: Date.now(),
+  };
+  try {
+    storage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(record));
+  } catch {
+    return false;
+  }
+  removeLegacyOnboardingDraft(storage);
+  return true;
+}
+
+export function clearOnboardingDraft(
+  storage = getOnboardingStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.removeItem(ONBOARDING_DRAFT_KEY);
+    removeLegacyOnboardingDraft(storage);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function readModesPreference(): OnboardingMode[] {
-  if (typeof localStorage === "undefined") return [];
+  const storage = getOnboardingStorage();
+  if (!storage) return [];
   try {
-    return normalizeModes(JSON.parse(localStorage.getItem(MODE_PREFERENCE_KEY) ?? "[]"));
+    return normalizeModes(
+      JSON.parse(storage.getItem(MODE_PREFERENCE_KEY) ?? "[]"),
+    );
   } catch {
     return [];
   }
 }
 
-export function persistOnboardingPreferences(modes: readonly OnboardingMode[]): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(SETUP_COMPLETE_KEY, "true");
-  localStorage.setItem(MODE_PREFERENCE_KEY, JSON.stringify(normalizeModes(modes)));
+export function persistOnboardingPreferences(
+  modes: readonly OnboardingMode[],
+  storage = getOnboardingStorage(),
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(MODE_PREFERENCE_KEY, JSON.stringify(normalizeModes(modes)));
+    storage.setItem(SETUP_COMPLETE_KEY, "true");
+  } catch {
+    return false;
+  }
+  clearOnboardingDraft(storage);
+  return true;
+}
+
+function parseModes(value: string | null): OnboardingMode[] {
+  if (value === null) return [];
+  try {
+    return normalizeModes(JSON.parse(value));
+  } catch {
+    return [];
+  }
+}
+
+function removeLegacyOnboardingDraft(storage: OnboardingStorage): void {
+  try {
+    storage.removeItem(LEGACY_ONBOARDING_PROGRESS_KEY);
+    storage.removeItem(LEGACY_ONBOARDING_MODES_KEY);
+  } catch {
+    // The versioned draft is already saved; leftover legacy keys are ignored.
+  }
+}
+
+function getOnboardingStorage(): OnboardingStorage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
 }
 
 export function errorMessage(cause: unknown, fallback: string): string {

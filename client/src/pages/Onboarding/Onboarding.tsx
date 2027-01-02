@@ -37,11 +37,12 @@ import {
   errorMessage,
   isSetupComplete,
   needsLocalSetup,
-  normalizeModes,
   persistOnboardingPreferences,
+  readOnboardingDraft,
   readModesPreference,
   requiresAccount,
   retreatOnboarding,
+  saveOnboardingDraft,
   suggestedExecutionMode,
   type OnboardingMode,
 } from "./onboardingFlow";
@@ -49,32 +50,14 @@ import {
 const STEP_ICONS = [Sparkles, UserRound, WandSparkles, ShieldCheck, CheckCircle2] as const;
 
 type LoadState = HardwareLoadResult | { readonly state: "idle" | "loading" };
-const ONBOARDING_PROGRESS_KEY = "veyra:onboarding-step";
-const ONBOARDING_DRAFT_MODES_KEY = "veyra:onboarding-draft-modes";
-
 export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   const navigate = useNavigate();
   const [step, setStep] = useState(() => {
     if (initialStep !== 0) return clampStep(initialStep);
-    try {
-      const saved = Number(window.localStorage.getItem(ONBOARDING_PROGRESS_KEY));
-      if (Number.isInteger(saved) && saved > 0) return clampStep(saved);
-    } catch {
-      // Setup remains usable when browser storage is unavailable.
-    }
-    return clampStep(initialStep);
+    return readOnboardingDraft()?.step ?? clampStep(initialStep);
   });
   const [modes, setModes] = useState<OnboardingMode[]>(() => {
-    try {
-      const draft = window.localStorage.getItem(ONBOARDING_DRAFT_MODES_KEY);
-      if (draft) {
-        const parsed: unknown = JSON.parse(draft);
-        return normalizeModes(parsed);
-      }
-    } catch {
-      // Fall back to the last completed setup preference.
-    }
-    return readModesPreference();
+    return readOnboardingDraft()?.modes.slice() ?? readModesPreference();
   });
   const [authenticated, setAuthenticated] = useState(false);
   const [accountEmail, setAccountEmail] = useState("");
@@ -83,6 +66,8 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [warning, setWarning] = useState("");
+  const [warningAllowsFinishAnyway, setWarningAllowsFinishAnyway] = useState(false);
+  const [draftPersistenceFailed, setDraftPersistenceFailed] = useState(false);
   const [load, setLoad] = useState<LoadState>({ state: "idle" });
   const [assessment, setAssessment] = useState<HardwareAssessmentResponse>();
   const [progress, setProgress] = useState<ModelInstallProgress>();
@@ -139,20 +124,8 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
   useEffect(() => subscribeHardwareInstallProgress(setProgress), []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(ONBOARDING_PROGRESS_KEY, String(step));
-    } catch {
-      // Progress persistence is best-effort; it must not block setup.
-    }
-  }, [step]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(ONBOARDING_DRAFT_MODES_KEY, JSON.stringify(modes));
-    } catch {
-      // Draft preferences are best-effort and do not block setup.
-    }
-  }, [modes]);
+    setDraftPersistenceFailed(!saveOnboardingDraft({ step, modes }));
+  }, [modes, step]);
 
   const loadAssessment = useCallback(async (forceRefresh = false) => {
     setLoad({ state: "loading" });
@@ -273,15 +246,16 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
     setBusy(false);
     if (warningMessage && !force) {
       setWarning(warningMessage);
+      setWarningAllowsFinishAnyway(true);
       return;
     }
     setWarning("");
-    persistOnboardingPreferences(modes);
-    try {
-      window.localStorage.removeItem(ONBOARDING_PROGRESS_KEY);
-      window.localStorage.removeItem(ONBOARDING_DRAFT_MODES_KEY);
-    } catch {
-      // Completing setup does not depend on browser storage availability.
+    setWarningAllowsFinishAnyway(false);
+    if (!persistOnboardingPreferences(modes)) {
+      setWarning(
+        "VEYRA couldn't save setup on this device. Check that local storage is available, then try again; setup has not been marked complete.",
+      );
+      return;
     }
     window.dispatchEvent(new Event("veyra:setup-complete"));
     navigate("/", { replace: true });
@@ -316,13 +290,22 @@ export function Onboarding({ initialStep = 0 }: { initialStep?: number }) {
       onContinue={stepId === "finish" ? () => void finish() : goNext}
       continueLabel={continueLabel}
       footer={
-        warning && stepId === "finish" ? (
-          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            <CircleAlert size={16} className="shrink-0" />
-            <span className="flex-1">{warning}</span>
-            <Button size="sm" variant="outline" onClick={() => void finish(true)}>Finish anyway</Button>
-          </div>
-        ) : undefined
+        <>
+          {draftPersistenceFailed && (
+            <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+              VEYRA can't save setup progress on this device right now. If the app closes, you may need to start setup again. Your API keys and passwords are never saved in this draft.
+            </p>
+          )}
+          {warning && stepId === "finish" && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <CircleAlert size={16} className="shrink-0" />
+              <span className="flex-1">{warning}</span>
+              <Button size="sm" variant="outline" onClick={() => void finish(warningAllowsFinishAnyway)}>
+                {warningAllowsFinishAnyway ? "Finish anyway" : "Try again"}
+              </Button>
+            </div>
+          )}
+        </>
       }
     >
       {stepId === "welcome" && (
