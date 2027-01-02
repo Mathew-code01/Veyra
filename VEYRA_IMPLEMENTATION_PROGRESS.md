@@ -675,3 +675,47 @@ were preserved.
 - The OS does not expose a reliable notification authorization query through
   Electron on Windows. The permission IPC now reports `unknown` rather than
   equating Electron notification support with authorization.
+
+  ## Desktop continuation — deferred update recovery and failure alerts (2027-01-02)
+
+  Desktop branch: `feat/desktop-premium-experience`, starting HEAD `d755523`,
+  tracking `origin/feat/desktop-premium-experience`. Existing unrelated
+  worktree changes remain preserved.
+
+  **Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+  - Update deferral and explicit restart now persist the expected
+    `pendingInstallVersion`. On startup, VEYRA confirms installation only when
+    the running version matches that expected version; otherwise it restores the
+    downloaded update with a retryable failure message. The pending marker is
+    cleared after version confirmation.
+  - Install later can be queued during an active interview without starting an
+    installer. Immediate installation remains blocked when an interview is
+    active or session state cannot be verified. Duplicate immediate install
+    requests remain rejected.
+  - If an update check confirms that the queued release is no longer available,
+    VEYRA clears the stale pending-install intent and disables install-on-quit
+    rather than risk applying an incompatible update.
+  - Update errors now map to user-facing network/timeout, integrity, disk-space,
+    permission, unsupported-metadata, and generic messages. Unknown raw error
+    text (including paths) is no longer returned to the renderer. Check,
+    download, and installer failures create actionable, version-and-stage
+    deduplicated notification-history records; native delivery remains gated by
+    notification preferences and window foreground state.
+  - Installed `electron-updater` 6.8.11 source was inspected: its deferred
+    install handler invokes the installer on a normal app quit (exit code 0),
+    and the NSIS updater starts the installer silently. This is source-level
+    verification only; the user-facing deferred-install lifecycle was not run
+    in a packaged Windows app. It is not claimed to install on first launch.
+  - Focused updater and notification tests: 2 files / 23 tests passed.
+    Electron TypeScript/build, changed-file ESLint, and `git diff --check`
+    passed.
+  - **BLOCKED — PACKAGED WINDOWS VERIFICATION:** the prior electron-builder
+    attempt stalled during dependency discovery before producing the VEYRA
+    executable or NSIS installer. Native toast delivery, actual installer
+    launch, interrupted installation, and version confirmation were not
+    exercised against a packaged build.
+
+  Broader non-update notifications, unsaved-form protection, authentication
+  transaction protection, crash recovery, and application-wide error
+  classification remain outstanding.
