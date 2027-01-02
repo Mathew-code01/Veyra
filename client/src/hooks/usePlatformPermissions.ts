@@ -236,7 +236,11 @@ export function usePlatformPermissions() {
         if (result) {
           setPermissions((prev) => ({
             ...prev,
-            notifications: result.granted ? "granted" : "denied",
+            notifications: result.granted
+              ? "granted"
+              : result.state === "denied"
+                ? "denied"
+                : "unknown",
           }));
         }
       }
@@ -262,13 +266,15 @@ export function usePlatformPermissions() {
           }));
         }
       } else if (category === "notifications" && window.veyra?.app?.requestNotificationPermission) {
-        const result = await window.veyra.app.requestNotificationPermission() as { success: boolean; data?: { state: PermissionState } };
+        const result = await window.veyra.app.requestNotificationPermission();
         const notifData = result.data;
         if (result.success && notifData) {
           setPermissions((prev) => ({
             ...prev,
             notifications: notifData.state,
           }));
+        } else {
+          throw new Error(result.error ?? "Windows manages desktop notification permission.");
         }
       } else {
         throw new Error(`Permission request for ${category} not implemented on this platform.`);

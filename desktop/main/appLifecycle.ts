@@ -1,7 +1,8 @@
 // desktop/main/appLifecycle.ts
 
-import { app, ipcMain, dialog } from "electron";
+import { app, ipcMain, dialog, Notification as ElectronNotification } from "electron";
 import { join } from "node:path";
+import Store from "electron-store";
 
 import { AIManager } from "../../core/ai/AIManager";
 
@@ -34,6 +35,7 @@ import { registerPlatformIpc } from "../ipc/platform.ipc";
 import { registerAppIpc } from "../ipc/app.ipc";
 import {
   cleanupOverlayIpc,
+  createMainWindow,
   getMainWindow,
   registerOverlayIpc,
 } from "../main/windowManager";
@@ -117,6 +119,9 @@ import { registerCaptureIpc } from "../ipc/capture.ipc";
 import { registerVisionIpc } from "../ipc/vision.ipc";
 
 import { registerUpdaterIpc } from "../ipc/updater.ipc";
+import { registerNotificationIpc } from "../ipc/notifications.ipc";
+import { NotificationCenter, type NotificationCenterStore } from "./notificationCenter";
+import { IPC_CHANNELS } from "../../shared/constants/events";
 
 import {
   PDFParser,
@@ -186,6 +191,7 @@ let cleanupAppIpc: (() => void) | null = null;
 
 let cleanupPlatformIpc: (() => void) | null = null;
 let cleanupUpdaterIpc: (() => void) | null = null;
+let cleanupNotificationIpc: (() => void) | null = null;
 
 let credentialStore: SecureCredentialStore | null = null;
 let activeSessionRepository: SessionRepository | null = null;
@@ -870,8 +876,47 @@ async function initializeApplicationServices(): Promise<void> {
     websiteUrl: process.env.VEYRA_WEBSITE_URL,
   });
 
+  const notificationCenter = new NotificationCenter({
+    store: new Store({ name: "notification-center" }) as unknown as NotificationCenterStore,
+    getWindow: () => getMainWindow(),
+    isDesktopNotificationSupported: () => ElectronNotification.isSupported(),
+    showDesktopNotification: (title, body, onClick) => {
+      const notification = new ElectronNotification({ title, body, silent: true });
+      notification.on("click", onClick);
+      notification.show();
+    },
+    onChange: (snapshot) => {
+      const window = getMainWindow();
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.NOTIFICATIONS_ON_CHANGE, snapshot);
+      }
+    },
+    onAction: (_notificationId, action) => {
+      const window = getMainWindow() ?? createMainWindow();
+      const openAction = () => {
+        if (window.isDestroyed()) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+        window.webContents.send(IPC_CHANNELS.NOTIFICATIONS_ON_ACTION, action);
+      };
+      if (window.webContents.isLoading()) {
+        window.webContents.once("did-finish-load", openAction);
+      } else {
+        openAction();
+      }
+    },
+  });
+
+  cleanupNotificationIpc = registerNotificationIpc({
+    ipcMain,
+    mainWindow: () => getMainWindow(),
+    notificationCenter,
+  });
+
   cleanupUpdaterIpc = registerUpdaterIpc({
     mainWindow: () => getMainWindow(),
+    notificationCenter,
     isSessionActive: () => {
       try {
         return sessionRepo.listActiveSessions().length > 0;
@@ -1011,6 +1056,11 @@ if (cleanupProvidersIpc) {
     cleanupUpdaterIpc();
 
     cleanupUpdaterIpc = null;
+  }
+
+  if (cleanupNotificationIpc) {
+    cleanupNotificationIpc();
+    cleanupNotificationIpc = null;
   }
 
   cleanupOverlayIpc();

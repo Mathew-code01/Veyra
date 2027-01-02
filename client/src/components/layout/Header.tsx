@@ -10,6 +10,7 @@ import type { UpdaterStatus } from "../../../../shared/types/updater";
 import type { BackendCompatibility } from "../../../../shared/types/compatibility";
 
 import { getPageMeta } from "./navConfig";
+import { NotificationCenterPopover } from "./NotificationCenterPopover";
 
 type DesktopState = "checking" | "connected" | "local" | "offline";
 
@@ -233,6 +234,8 @@ export function Header() {
             <Layers size={14} /> Overlay
           </button>
         )}
+
+        <NotificationCenterPopover />
 
         <Link
           to="/interview/setup"

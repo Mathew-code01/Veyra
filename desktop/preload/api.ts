@@ -150,6 +150,11 @@ import {
 } from "../../shared/contracts/updater.contract";
 import type { UpdaterCheckResult, UpdaterStatus, UpdateChannel } from "../../shared/types/updater";
 import type { BrowserSignInStatus } from "../../shared/types/platform";
+import type { PermissionState } from "../../shared/types/permissions";
+import type {
+  DesktopNotificationPreferences,
+  DesktopNotificationSnapshot,
+} from "../../shared/types/notifications";
 import type { VeyraDesktopAPI, WindowOperationResult } from "./types";
 
 /**
@@ -883,26 +888,68 @@ export const api: VeyraDesktopAPI = Object.freeze({
 
     getNotificationPermission: (): Promise<{
       readonly granted: boolean;
-      readonly state: "granted" | "denied" | "default";
+      readonly state: PermissionState;
     }> =>
       ipcRenderer.invoke("app:get-notification-permission") as Promise<{
         readonly granted: boolean;
-        readonly state: "granted" | "denied" | "default";
+        readonly state: PermissionState;
       }>,
 
     requestNotificationPermission: (): Promise<{
       readonly success: boolean;
-      readonly data?: { readonly state: "granted" | "denied" | "default" };
+      readonly data?: { readonly state: PermissionState };
       readonly error?: string;
     }> =>
       ipcRenderer.invoke("app:request-notification-permission") as Promise<{
         readonly success: boolean;
-        readonly data?: { readonly state: "granted" | "denied" | "default" };
+        readonly data?: { readonly state: PermissionState };
         readonly error?: string;
       }>,
 
     testNotification: (): Promise<{ readonly success: boolean; readonly error?: string }> =>
       ipcRenderer.invoke("app:test-notification") as Promise<{ readonly success: boolean; readonly error?: string }>,
+  }),
+
+  notifications: Object.freeze({
+    getState: (): Promise<DesktopNotificationSnapshot> =>
+      ipcRenderer.invoke(IPC_CHANNELS.NOTIFICATIONS_GET_STATE) as Promise<DesktopNotificationSnapshot>,
+
+    dismiss: (id: string): Promise<{ readonly success: boolean; readonly error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.NOTIFICATIONS_DISMISS, { id }) as Promise<{ readonly success: boolean; readonly error?: string }>,
+
+    markAllRead: (): Promise<DesktopNotificationSnapshot> =>
+      ipcRenderer.invoke(IPC_CHANNELS.NOTIFICATIONS_MARK_ALL_READ) as Promise<DesktopNotificationSnapshot>,
+
+    open: (id: string): Promise<{ readonly success: boolean; readonly error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.NOTIFICATIONS_OPEN, { id }) as Promise<{ readonly success: boolean; readonly error?: string }>,
+
+    setPreferences: (
+      preferences: DesktopNotificationPreferences,
+    ): Promise<{
+      readonly success: boolean;
+      readonly data?: DesktopNotificationSnapshot;
+      readonly error?: string;
+    }> =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.NOTIFICATIONS_SET_PREFERENCES,
+        preferences,
+      ) as Promise<{
+        readonly success: boolean;
+        readonly data?: DesktopNotificationSnapshot;
+        readonly error?: string;
+      }>,
+
+    onChange: (callback: (snapshot: DesktopNotificationSnapshot) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: DesktopNotificationSnapshot) => callback(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.NOTIFICATIONS_ON_CHANGE, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.NOTIFICATIONS_ON_CHANGE, listener);
+    },
+
+    onAction: (callback: (action: "updates") => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, action: "updates") => callback(action);
+      ipcRenderer.on(IPC_CHANNELS.NOTIFICATIONS_ON_ACTION, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.NOTIFICATIONS_ON_ACTION, listener);
+    },
   }),
 
   window: Object.freeze({

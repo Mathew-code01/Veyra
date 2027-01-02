@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ReleaseNotes } from "@/components/updates/ReleaseNotes";
+import type { DesktopNotificationSnapshot } from "../../../../shared/types/notifications";
 
 const panel =
   "rounded-xl border border-[#E2E5EF] bg-white p-5 shadow-[0_12px_36px_-28px_rgba(24,32,68,0.34)]";
@@ -36,6 +37,7 @@ export function UpdatesSettings() {
   const [error, setError] = useState("");
   const [updatesSupported, setUpdatesSupported] = useState(true);
   const [unsupportedReason, setUnsupportedReason] = useState("");
+  const [notificationSnapshot, setNotificationSnapshot] = useState<DesktopNotificationSnapshot>();
 
   useEffect(() => {
     let active = true;
@@ -207,6 +209,18 @@ export function UpdatesSettings() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void window.veyra?.notifications?.getState().then((snapshot) => {
+      if (active) setNotificationSnapshot(snapshot);
+    }).catch(() => {
+      if (active) setError("Notification preferences could not be loaded.");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const checkForUpdates = async () => {
     if (!updatesSupported) {
       setStatus("error");
@@ -336,6 +350,29 @@ export function UpdatesSettings() {
     } catch (err) {
       setAutoCheck(autoCheck);
       setError(err instanceof Error ? err.message : "Failed to update automatic check setting");
+    }
+  };
+
+  const handleNotificationPreferenceChange = async (
+    key: "desktopEnabled" | "updateNotifications",
+    enabled: boolean,
+  ) => {
+    if (!notificationSnapshot || !window.veyra?.notifications) return;
+    const previous = notificationSnapshot;
+    const preferences = { ...previous.preferences, [key]: enabled };
+    setNotificationSnapshot({ ...previous, preferences });
+    try {
+      const result = await window.veyra.notifications.setPreferences(preferences);
+      if (!result.success || !result.data) {
+        setNotificationSnapshot(previous);
+        setError(result.error ?? "Notification preferences could not be saved.");
+        return;
+      }
+      setNotificationSnapshot(result.data);
+      setError("");
+    } catch (cause) {
+      setNotificationSnapshot(previous);
+      setError(cause instanceof Error ? cause.message : "Notification preferences could not be saved.");
     }
   };
 
@@ -579,6 +616,64 @@ export function UpdatesSettings() {
           </button>
         </div>
       </div>
+
+      <section className={panel} aria-labelledby="notification-preferences-heading">
+        <h3 id="notification-preferences-heading" className="text-sm font-semibold text-[#182044]">
+          Notifications
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-[#4E5A7E]">
+          Important activity remains in VEYRA’s notification centre. Windows controls whether desktop alerts can appear.
+        </p>
+        {notificationSnapshot && (
+          <>
+            <div className="mt-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-[#182044]">Desktop notifications</p>
+                <p className="text-[11px] text-[#8891A9]">Show alerts while VEYRA is running in the background.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Desktop notifications"
+                aria-checked={notificationSnapshot.preferences.desktopEnabled}
+                onClick={() => void handleNotificationPreferenceChange("desktopEnabled", !notificationSnapshot.preferences.desktopEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  notificationSnapshot.preferences.desktopEnabled ? "bg-[#6b4fe0]" : "bg-slate-200"
+                }`}
+              >
+                <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                  notificationSnapshot.preferences.desktopEnabled ? "translate-x-4" : "translate-x-0"
+                }`} />
+              </button>
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-4 border-t border-[#E2E5EF] pt-4">
+              <div>
+                <p className="text-xs font-semibold text-[#182044]">Update alerts</p>
+                <p className="text-[11px] text-[#8891A9]">Notify me when an update has finished downloading.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Update alerts"
+                aria-checked={notificationSnapshot.preferences.updateNotifications}
+                onClick={() => void handleNotificationPreferenceChange("updateNotifications", !notificationSnapshot.preferences.updateNotifications)}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  notificationSnapshot.preferences.updateNotifications ? "bg-[#6b4fe0]" : "bg-slate-200"
+                }`}
+              >
+                <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                  notificationSnapshot.preferences.updateNotifications ? "translate-x-4" : "translate-x-0"
+                }`} />
+              </button>
+            </div>
+            <p className="mt-3 text-[11px] text-[#8891A9]">
+              {notificationSnapshot.desktopSupported
+                ? "If Windows suppresses alerts, enable VEYRA under Windows Settings > System > Notifications."
+                : "This system does not support native desktop notifications. In-app notification history remains available."}
+            </p>
+          </>
+        )}
+      </section>
 
       {/* Security and Integrity Architecture Note */}
       <div className="rounded-xl border border-indigo-100 bg-[#F8F7FF] p-4 text-xs text-[#182044]">

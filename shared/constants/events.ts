@@ -30,6 +30,18 @@ export const IPC_CHANNELS = Object.freeze({
   APP_TEST_NOTIFICATION: "app:test-notification",
 
   // --------------------------------------------------------------------------
+  // NOTIFICATIONS
+  // --------------------------------------------------------------------------
+
+  NOTIFICATIONS_GET_STATE: "notifications:get-state",
+  NOTIFICATIONS_DISMISS: "notifications:dismiss",
+  NOTIFICATIONS_MARK_ALL_READ: "notifications:mark-all-read",
+  NOTIFICATIONS_SET_PREFERENCES: "notifications:set-preferences",
+  NOTIFICATIONS_OPEN: "notifications:open",
+  NOTIFICATIONS_ON_CHANGE: "notifications:on-change",
+  NOTIFICATIONS_ON_ACTION: "notifications:on-action",
+
+  // --------------------------------------------------------------------------
   // PLATFORM ACCOUNT
   // --------------------------------------------------------------------------
 

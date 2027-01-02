@@ -21,6 +21,7 @@ import {
   type UpdaterProgressPayload,
 } from "../../shared/contracts/updater.contract";
 import type { UpdaterStatus, UpdateChannel, UpdaterCheckResult } from "../../shared/types/updater";
+import type { NotificationCenter } from "../main/notificationCenter";
 
 export interface UpdaterPlatformSupport {
   readonly supported: boolean;
@@ -149,6 +150,7 @@ export interface RegisterUpdaterIpcOptions {
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
   readonly isSessionActive?: () => boolean;
+  readonly notificationCenter?: Pick<NotificationCenter, "publishUpdateReady">;
   readonly startupDelayMs?: number;
   readonly checkIntervalMs?: number;
   readonly checkTimeoutMs?: number;
@@ -292,6 +294,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   state.updateRequired = state.minimumSupportedVersion
     ? compareReleaseVersions(currentVersion, state.minimumSupportedVersion) < 0
     : false;
+  if (state.state === "downloaded" && state.latestVersion) {
+    options.notificationCenter?.publishUpdateReady(state.latestVersion);
+  }
 
   updater.channel = state.channel === "beta" ? "beta" : "latest";
   let feedConfigurationError: string | undefined;
@@ -802,6 +807,9 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     updaterSettings.set("downloadedChannel", state.channel);
     updaterSettings.set("releaseNotes", state.releaseNotes ?? null);
     updaterSettings.set("installingVersion", null);
+    if (state.latestVersion) {
+      options.notificationCenter?.publishUpdateReady(state.latestVersion);
+    }
     emitState();
   });
 

@@ -151,6 +151,7 @@ describe("registerUpdaterIpc", () => {
     const { ipcMain, handlers } = makeIpcMain();
     const { window, send } = makeWindow();
     const store = makeStore();
+    const publishUpdateReady = vi.fn();
 
     updater.checkForUpdates.mockResolvedValue({
       isUpdateAvailable: true,
@@ -176,6 +177,7 @@ describe("registerUpdaterIpc", () => {
       isPackaged: false,
       platform: "win32",
       env: {},
+      notificationCenter: { publishUpdateReady },
     });
 
     expect(updater.autoDownload).toBe(false);
@@ -201,6 +203,7 @@ describe("registerUpdaterIpc", () => {
     const downloadResult = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent(), { version: "0.5.8" });
     expect(downloadResult).toEqual({ success: true });
     expect(send).toHaveBeenCalledWith(UPDATER_IPC_CHANNELS.ON_DOWNLOAD_PROGRESS, expect.objectContaining({ percent: 50 }));
+    expect(publishUpdateReady).toHaveBeenCalledWith("0.5.8");
 
     // Defer install ("Later")
     const deferResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: false });

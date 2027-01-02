@@ -5,7 +5,7 @@
 // App-level IPC client for platform details and system permissions.
 // ============================================================================
 
-import type { OperatingSystem } from "../../../../shared/types/permissions";
+import type { OperatingSystem, PermissionState } from "../../../../shared/types/permissions";
 
 export interface PlatformDetailsResult {
   readonly os: OperatingSystem;
@@ -16,7 +16,7 @@ export interface PlatformDetailsResult {
 
 export interface NotificationPermissionResult {
   readonly granted: boolean;
-  readonly state: "granted" | "denied" | "default";
+  readonly state: PermissionState;
 }
 
 export async function getPlatformDetails(): Promise<{
@@ -32,14 +32,14 @@ export async function getPlatformDetails(): Promise<{
 
 export async function getNotificationPermission(): Promise<NotificationPermissionResult> {
   if (!window.veyra?.app?.getNotificationPermission) {
-    return { granted: false, state: "default" };
+    return { granted: false, state: "unknown" };
   }
   return window.veyra.app.getNotificationPermission();
 }
 
 export async function requestNotificationPermission(): Promise<{
   success: boolean;
-  data?: { state: "granted" | "denied" | "default" };
+  data?: { state: PermissionState };
   error?: string;
 }> {
   if (!window.veyra?.app?.requestNotificationPermission) {

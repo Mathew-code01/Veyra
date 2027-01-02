@@ -20,6 +20,10 @@ import type {
 } from "../../shared/types/hardware";
 import type { BrowserSignInStatus } from "../../shared/types/platform";
 import type { BackendCompatibility } from "../../shared/types/compatibility";
+import type {
+  DesktopNotificationPreferences,
+  DesktopNotificationSnapshot,
+} from "../../shared/types/notifications";
 
 import type {
   AIProviderStatusRequest,
@@ -124,7 +128,7 @@ import type {
   UpdateChannel,
 } from "../../shared/types/updater";
 
-import type { OperatingSystem } from "../../shared/types/permissions";
+import type { OperatingSystem, PermissionState } from "../../shared/types/permissions";
 
 import type {
   InterviewAnalysisRequest,
@@ -141,6 +145,22 @@ export interface WindowOperationResult {
   readonly success: boolean;
   readonly reason?: string;
   readonly maximized?: boolean;
+}
+
+export interface VeyraNotificationsApi {
+  getState(): Promise<DesktopNotificationSnapshot>;
+  dismiss(id: string): Promise<{ readonly success: boolean; readonly error?: string }>;
+  markAllRead(): Promise<DesktopNotificationSnapshot>;
+  open(id: string): Promise<{ readonly success: boolean; readonly error?: string }>;
+  setPreferences(
+    preferences: DesktopNotificationPreferences,
+  ): Promise<{
+    readonly success: boolean;
+    readonly data?: DesktopNotificationSnapshot;
+    readonly error?: string;
+  }>;
+  onChange(callback: (snapshot: DesktopNotificationSnapshot) => void): () => void;
+  onAction(callback: (action: "updates") => void): () => void;
 }
 
 export interface VeyraWorkspaceProfileApi {
@@ -222,12 +242,12 @@ export interface VeyraAppApi {
 
   getNotificationPermission(): Promise<{
     readonly granted: boolean;
-    readonly state: "granted" | "denied" | "default";
+    readonly state: PermissionState;
   }>;
 
   requestNotificationPermission(): Promise<{
     readonly success: boolean;
-    readonly data?: { readonly state: "granted" | "denied" | "default" };
+    readonly data?: { readonly state: PermissionState };
     readonly error?: string;
   }>;
 
@@ -616,6 +636,7 @@ export interface VeyraProvidersApi {
  */
 export interface VeyraDesktopAPI {
   readonly app: VeyraAppApi;
+  readonly notifications: VeyraNotificationsApi;
 
   readonly window: VeyraWindowApi;
 

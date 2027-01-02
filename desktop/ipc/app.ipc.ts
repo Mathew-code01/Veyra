@@ -5,7 +5,7 @@
 // Main-process IPC handlers for application-level platform details and permissions.
 // ============================================================================
 
-import { app, IpcMain, IpcMainInvokeEvent } from "electron";
+import { app, IpcMain, IpcMainInvokeEvent, Notification as ElectronNotification } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/constants/events";
 
@@ -98,13 +98,11 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
   // APP_GET_NOTIFICATION_PERMISSION
   ipcMain.handle(IPC_CHANNELS.APP_GET_NOTIFICATION_PERMISSION, async (event) => {
     assertValidIpcSender(event);
-    // Electron doesn't have a direct API for this, but we can check
-    // if the app has been granted notification permission
     return {
       success: true,
       data: {
-        granted: true, // Assume granted if we can create notifications
-        state: "granted",
+        granted: false,
+        state: ElectronNotification.isSupported() ? "unknown" : "denied",
       },
     };
   });
@@ -112,33 +110,25 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
   // APP_REQUEST_NOTIFICATION_PERMISSION
   ipcMain.handle(IPC_CHANNELS.APP_REQUEST_NOTIFICATION_PERMISSION, async (event) => {
     assertValidIpcSender(event);
-    // On Windows/macOS, showing a notification triggers the permission prompt
-    // On Linux, it depends on the desktop environment
-    try {
-      const notification = new Notification("Notifications enabled", {
-        body: "VEYRA can now send you desktop notifications.",
-      });
-      notification.close();
-      return {
-        success: true,
-        data: { state: "granted" },
-      };
-    } catch {
-      return {
-        success: true,
-        data: { state: "denied" },
-      };
-    }
+    return {
+      success: false,
+      data: { state: ElectronNotification.isSupported() ? "unknown" : "denied" },
+      error: "Windows controls desktop notification permission. Open Windows Settings > System > Notifications to review VEYRA's access.",
+    };
   });
 
   // APP_TEST_NOTIFICATION
   ipcMain.handle(IPC_CHANNELS.APP_TEST_NOTIFICATION, async (event) => {
     assertValidIpcSender(event);
     try {
-      const notification = new Notification("VEYRA Test", {
+      if (!ElectronNotification.isSupported()) {
+        return { success: false, error: "Desktop notifications are not supported on this system." };
+      }
+      const notification = new ElectronNotification({
+        title: "VEYRA Test",
         body: "Desktop notifications are functioning normally.",
       });
-      notification.close();
+      notification.show();
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : "Failed to send test notification" };
