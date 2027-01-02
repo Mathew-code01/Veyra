@@ -745,3 +745,36 @@ The existing Desktop worktree changes were preserved.
   Until a package is produced and tested, native notification delivery,
   deferred install-on-quit, and next-launch version confirmation remain
   **BLOCKED — NOT LIVE VERIFIED**.
+
+## Desktop continuation — Windows package profile and NSIS smoke build (2027-01-02)
+
+Desktop branch: `feat/desktop-premium-experience`, HEAD `6a980ed`.
+No Desktop source or existing worktree changes were modified by these tests.
+
+**Status: PARTIAL — PACKAGE PRODUCED; RUNTIME AND UPDATE LIFECYCLE NOT VERIFIED.**
+
+- An isolated `electron-builder --dir --win --x64 --publish never` run
+  completed using the already-built `client/dist` and `dist-electron` inputs.
+  The resulting `win-unpacked` contains VEYRA 0.5.7, a 399,405,139-byte
+  `resources\app.asar`, and a 210,896,896-byte `VEYRA.exe`. Authenticode
+  reports the executable as `NotSigned`.
+- Timed instrumentation identified the expensive stages: npm dependency
+  discovery took about 26 seconds; two node-module file walks each took about
+  41 seconds (298 modules, 13,449 files); ASAR file processing took 241 seconds
+  for 16,169 streams; writing `app.asar` took about 979 seconds. This explains
+  the earlier apparent stall: the builder continued beyond dependency
+  discovery, but ASAR creation is very slow on this Windows host.
+- A local NSIS smoke installer was also produced from that prepackaged app.
+  To keep this diagnostic bounded, only that local build used
+  `win.compression=store` and `nsis.differentialPackage=false`; it is not the
+  release configuration and does not verify differential update artifacts.
+  The 0.5.7 installer is 1,454.3 MB and Authenticode reports `NotSigned`.
+  Publishing remained disabled.
+- A separate normal-compression, differential-enabled NSIS attempt was
+  stopped while its 7-Zip archive was still growing; no production-config
+  installer was produced. The package build is therefore slow, not proven
+  stuck, and the release-config NSIS timing remains **BLOCKED — NOT VERIFIED**.
+- The installer was not executed, and the unpacked app was not launched. No
+  real Windows toast, update feed/download, deferred install, version-after-
+  restart, close protection, or user-data recovery was tested. Do not treat
+  artifact creation as runtime or update-lifecycle verification.
