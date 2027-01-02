@@ -102,7 +102,7 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
       success: true,
       data: {
         granted: false,
-        state: ElectronNotification.isSupported() ? "unknown" : "denied",
+        state: "unknown",
       },
     };
   });
@@ -112,8 +112,8 @@ export function registerAppIpc(ipcMain: IpcMain): () => void {
     assertValidIpcSender(event);
     return {
       success: false,
-      data: { state: ElectronNotification.isSupported() ? "unknown" : "denied" },
-      error: "Windows controls desktop notification permission. Open Windows Settings > System > Notifications to review VEYRA's access.",
+      data: { state: "unknown" },
+      error: "The operating system controls desktop notification permission. Review VEYRA's access in your system notification settings.",
     };
   });
 
