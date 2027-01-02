@@ -80,6 +80,14 @@ export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = p
     return "Unable to reach the update server. Check your internet connection and try again.";
   }
 
+  if (lower.includes("timed out") || lower.includes("timeout")) {
+    return "The update server took too long to respond. Check your internet connection and try again.";
+  }
+
+  if (lower.includes("update feed url") || lower.includes("https url")) {
+    return "The update source address is invalid. Check the update configuration and try again.";
+  }
+
   if (
     platform === "darwin" &&
     (lower.includes("code signature") || lower.includes("shipit") || lower.includes("codesign"))
@@ -91,11 +99,37 @@ export function formatUpdaterError(error: unknown, platform: NodeJS.Platform = p
     return "The downloaded update failed integrity verification. Please retry the download.";
   }
 
+  if (
+    lower.includes("enospc") ||
+    lower.includes("disk full") ||
+    lower.includes("not enough space") ||
+    lower.includes("insufficient space")
+  ) {
+    return "There isn't enough free space to complete the update. Free up space and try again.";
+  }
+
+  if (
+    lower.includes("eacces") ||
+    lower.includes("eperm") ||
+    lower.includes("access is denied") ||
+    lower.includes("permission denied")
+  ) {
+    return "Windows didn't allow the update installer to start. Close VEYRA and try again, or download the official installer.";
+  }
+
+  if (
+    lower.includes("unsupported version") ||
+    lower.includes("invalid minimum supported version") ||
+    lower.includes("invalid version format")
+  ) {
+    return "The update release information is invalid or incompatible with this version of VEYRA. No update was installed.";
+  }
+
   if (lower.includes("404") || lower.includes("cannot find latest") || lower.includes("no published versions")) {
     return "No compatible release metadata was found for this platform and channel yet.";
   }
 
-  return raw.split("\n")[0]?.slice(0, 240) || "Update operation failed.";
+  return "VEYRA couldn't complete the update. Check Update settings and retry; no successful installation has been confirmed.";
 }
 
 interface UpdaterState {
@@ -150,7 +184,10 @@ export interface RegisterUpdaterIpcOptions {
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
   readonly isSessionActive?: () => boolean;
-  readonly notificationCenter?: Pick<NotificationCenter, "publishUpdateReady">;
+  readonly notificationCenter?: Pick<
+    NotificationCenter,
+    "publishUpdateReady" | "publishUpdateFailure"
+  >;
   readonly startupDelayMs?: number;
   readonly checkIntervalMs?: number;
   readonly checkTimeoutMs?: number;
@@ -246,6 +283,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   const storedDownloadVersion = updaterSettings.get<string | null>("downloadedVersion", null);
   const storedDownloadChannel = updaterSettings.get<UpdateChannel | null>("downloadedChannel", null);
   const storedInstallVersion = updaterSettings.get<string | null>("installingVersion", null);
+  const storedPendingInstallVersion = updaterSettings.get<string | null>("pendingInstallVersion", null);
   const storedLastInstalledVersion = updaterSettings.get<string | null>("lastInstalledVersion", null);
   const storedLastChecked = updaterSettings.get<string | null>("lastCheckedAt", null);
   const storedLastCheckedChannel = updaterSettings.get<UpdateChannel | null>("lastCheckedChannel", null);
@@ -254,11 +292,18 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   if (storedLastChecked && Number.isFinite(Date.parse(storedLastChecked))) {
     state.lastChecked = storedLastChecked;
   }
-  if (storedInstallVersion && storedInstallVersion === currentVersion) {
+  if (
+    (isSupportedReleaseVersion(storedPendingInstallVersion) &&
+      storedPendingInstallVersion === currentVersion) ||
+    (isSupportedReleaseVersion(storedInstallVersion) && storedInstallVersion === currentVersion) ||
+    (isSupportedReleaseVersion(storedDownloadVersion) && storedDownloadVersion === currentVersion) ||
+    storedLastInstalledVersion === currentVersion
+  ) {
     state.state = "installed";
     state.latestVersion = currentVersion;
     updaterSettings.set("lastInstalledVersion", currentVersion);
     updaterSettings.set("installingVersion", null);
+    updaterSettings.set("pendingInstallVersion", null);
     updaterSettings.set("downloadedVersion", null);
     updaterSettings.set("downloadedChannel", null);
     updaterSettings.set("installOnQuit", false);
@@ -270,9 +315,11 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   ) {
     state.state = "downloaded";
     state.latestVersion = storedDownloadVersion;
-    state.error = storedInstallVersion
-      ? "The previous installation did not complete. The downloaded update is still available; try restarting again."
-      : undefined;
+    state.error =
+      storedPendingInstallVersion === storedDownloadVersion ||
+      storedInstallVersion === storedDownloadVersion
+        ? "The previous installation did not complete. The downloaded update is still available; try restarting again."
+        : undefined;
   } else if (
     storedLatestVersion &&
     isSupportedReleaseVersion(storedLatestVersion) &&
@@ -282,12 +329,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     state.state = "available";
     state.latestVersion = storedLatestVersion;
     state.releaseNotes = storedReleaseNotes ?? undefined;
-  } else if (storedLastInstalledVersion && storedLastInstalledVersion === currentVersion) {
-    state.state = "installed";
-    state.latestVersion = currentVersion;
   } else {
     updaterSettings.set("downloadedVersion", null);
     updaterSettings.set("downloadedChannel", null);
+    updaterSettings.set("pendingInstallVersion", null);
     updaterSettings.set("installOnQuit", false);
     state.installOnQuit = false;
   }
@@ -487,7 +532,10 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       downloadedUpdateReady = false;
       updaterSettings.set("downloadedVersion", null);
       updaterSettings.set("downloadedChannel", null);
-      downloadedUpdateReady = false;
+      updaterSettings.set("pendingInstallVersion", null);
+      updaterSettings.set("installOnQuit", false);
+      state.installOnQuit = false;
+      updater.autoInstallOnAppQuit = false;
       emitState();
 
       return {
@@ -503,6 +551,11 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       state.state = "error";
       state.error = errorMessage;
       state.lastChecked = new Date().toISOString();
+      options.notificationCenter?.publishUpdateFailure(
+        state.latestVersion ?? currentVersion,
+        "check",
+        errorMessage,
+      );
       emitState();
 
       return { success: false, error: errorMessage };
@@ -559,6 +612,11 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       const errorMessage = formatUpdaterError(error, platform);
       state.state = "error";
       state.error = errorMessage;
+      options.notificationCenter?.publishUpdateFailure(
+        state.latestVersion ?? currentVersion,
+        "download",
+        errorMessage,
+      );
       emitState();
       return { success: false, error: errorMessage };
     }
@@ -569,12 +627,6 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
   ): Promise<{ readonly success: boolean; readonly error?: string }> => {
     if (state.state !== "downloaded") {
       return { success: false, error: "No downloaded update ready to install." };
-    }
-    if (activeSessionOrUnknown()) {
-      return {
-        success: false,
-        error: "An interview session is active or could not be ruled out. Finish or pause the session before installing the update.",
-      };
     }
     if (!downloadedUpdateReady) {
       const check = await performUpdateCheck(true);
@@ -596,9 +648,17 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     if (!restartNow) {
       state.installOnQuit = true;
       updaterSettings.set("installOnQuit", true);
+      updaterSettings.set("pendingInstallVersion", state.latestVersion);
       updater.autoInstallOnAppQuit = true;
       emitState();
       return { success: true };
+    }
+
+    if (activeSessionOrUnknown()) {
+      return {
+        success: false,
+        error: "An interview session is active or could not be ruled out. Finish or pause the session before installing the update.",
+      };
     }
 
     state.state = "installing";
@@ -606,6 +666,7 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
     state.installOnQuit = false;
     updaterSettings.set("installOnQuit", false);
     updaterSettings.set("installingVersion", state.latestVersion ?? null);
+    updaterSettings.set("pendingInstallVersion", state.latestVersion ?? null);
     updater.autoInstallOnAppQuit = false;
     emitState();
 
@@ -617,6 +678,12 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       state.state = "downloaded";
       state.error = errorMessage;
       updaterSettings.set("installingVersion", null);
+      updaterSettings.set("pendingInstallVersion", null);
+      options.notificationCenter?.publishUpdateFailure(
+        state.latestVersion ?? currentVersion,
+        "install",
+        errorMessage,
+      );
       emitState();
       return { success: false, error: errorMessage };
     }
@@ -831,6 +898,11 @@ export function registerUpdaterIpc(options: RegisterUpdaterIpcOptions = {}): () 
       state.state = "downloaded";
       state.error = formatUpdaterError(error, platform);
       updaterSettings.set("installingVersion", null);
+      options.notificationCenter?.publishUpdateFailure(
+        state.latestVersion ?? currentVersion,
+        "install",
+        state.error,
+      );
       emitState();
       return;
     }

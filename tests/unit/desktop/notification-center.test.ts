@@ -101,6 +101,23 @@ describe("NotificationCenter", () => {
     expect(center.getSnapshot().notifications).toHaveLength(1);
     expect(shown).toHaveLength(0);
   });
+
+  it("keeps background update failures actionable and suppresses repeated alerts per version and stage", () => {
+    const { center, shown } = createCenter();
+
+    center.publishUpdateFailure("0.5.8", "download", "Check your internet connection and try again.");
+    center.publishUpdateFailure("0.5.8", "download", "The update download was interrupted.");
+
+    expect(center.getSnapshot()).toMatchObject({
+      unreadCount: 1,
+      notifications: [{
+        title: "VEYRA couldn't download the update",
+        body: "Check your internet connection and try again.",
+        action: "updates",
+      }],
+    });
+    expect(shown).toHaveLength(1);
+  });
 });
 
 describe("notification IPC", () => {

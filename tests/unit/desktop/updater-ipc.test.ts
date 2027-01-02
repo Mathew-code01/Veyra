@@ -133,11 +133,17 @@ describe("updater platform support & validation helpers", () => {
     expect(() => validateUpdateFeedUrl("not-a-url")).toThrow(/Invalid/);
   });
 
-  it("formats offline, integrity, 404, and macOS signing errors cleanly", () => {
+  it("formats network, integrity, disk, permission, metadata, 404, and macOS signing errors safely", () => {
     expect(formatUpdaterError(new Error("getaddrinfo ENOTFOUND github.com"), "win32")).toMatch(/internet connection/i);
     expect(formatUpdaterError(new Error("sha512 checksum mismatch"), "win32")).toMatch(/integrity/i);
+    expect(formatUpdaterError(new Error("ENOSPC: disk full"), "win32")).toMatch(/free space/i);
+    expect(formatUpdaterError(new Error("EACCES: permission denied"), "win32")).toMatch(/Windows didn't allow/i);
+    expect(formatUpdaterError(new Error("The release declares an unsupported version format."), "win32")).toMatch(/invalid or incompatible/i);
     expect(formatUpdaterError(new Error("HttpError: 404 Not Found"), "linux")).toMatch(/No compatible release/i);
     expect(formatUpdaterError(new Error("Could not get code signature for running application"), "darwin")).toMatch(/signed and notarized/i);
+    const unexpected = formatUpdaterError(new Error("Unexpected failure at C:\\Users\\Private\\update-cache"));
+    expect(unexpected).toMatch(/couldn't complete the update/i);
+    expect(unexpected).not.toContain("C:\\Users\\Private");
   });
 });
 
@@ -152,6 +158,7 @@ describe("registerUpdaterIpc", () => {
     const { window, send } = makeWindow();
     const store = makeStore();
     const publishUpdateReady = vi.fn();
+    const publishUpdateFailure = vi.fn();
 
     updater.checkForUpdates.mockResolvedValue({
       isUpdateAvailable: true,
@@ -177,7 +184,7 @@ describe("registerUpdaterIpc", () => {
       isPackaged: false,
       platform: "win32",
       env: {},
-      notificationCenter: { publishUpdateReady },
+      notificationCenter: { publishUpdateReady, publishUpdateFailure },
     });
 
     expect(updater.autoDownload).toBe(false);
@@ -210,11 +217,29 @@ describe("registerUpdaterIpc", () => {
     expect(deferResult).toEqual({ success: true });
     expect(updater.autoInstallOnAppQuit).toBe(true);
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    expect(store.get("pendingInstallVersion", null)).toBe("0.5.8");
 
     // Explicit restart to install
     const installResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
     expect(installResult).toEqual({ success: true });
     expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(store.get("pendingInstallVersion", null)).toBe("0.5.8");
+    const duplicateInstall = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
+    expect(duplicateInstall.success).toBe(false);
+    expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+    updater.emit("error", new Error("EACCES: installer permission denied"));
+    const installFailure = await handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(installFailure).toMatchObject({
+      state: "downloaded",
+      error: expect.stringMatching(/Windows didn't allow/i),
+      installOnQuit: false,
+    });
+    expect(store.get("pendingInstallVersion", null)).toBe("0.5.8");
+    expect(publishUpdateFailure).toHaveBeenCalledWith(
+      "0.5.8",
+      "install",
+      expect.stringMatching(/Windows didn't allow/i),
+    );
 
     cleanup();
     expect(handlers.size).toBe(0);
@@ -225,6 +250,7 @@ describe("registerUpdaterIpc", () => {
     const { ipcMain, handlers } = makeIpcMain();
     const { window } = makeWindow();
     const store = makeStore();
+    const publishUpdateFailure = vi.fn();
 
     updater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_INTERNET_DISCONNECTED"));
 
@@ -237,11 +263,20 @@ describe("registerUpdaterIpc", () => {
       isPackaged: false,
       platform: "win32",
       env: {},
+      notificationCenter: {
+        publishUpdateReady: vi.fn(),
+        publishUpdateFailure,
+      },
     });
 
     const failedCheck = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
     expect(failedCheck.success).toBe(false);
     expect(failedCheck.error).toMatch(/internet connection/i);
+    expect(publishUpdateFailure).toHaveBeenCalledWith(
+      "0.5.7",
+      "check",
+      expect.stringMatching(/internet connection/i),
+    );
 
     updater.checkForUpdates.mockResolvedValueOnce({
       isUpdateAvailable: true,
@@ -254,6 +289,11 @@ describe("registerUpdaterIpc", () => {
     const failedDownload = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
     expect(failedDownload.success).toBe(false);
     expect(failedDownload.error).toMatch(/integrity/i);
+    expect(publishUpdateFailure).toHaveBeenCalledWith(
+      "0.5.8",
+      "download",
+      expect.stringMatching(/integrity/i),
+    );
 
     updater.downloadUpdate.mockResolvedValueOnce(["C:\\temp\\Veyra-Setup-0.5.8.exe"]);
     const retryDownload = await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
@@ -284,6 +324,11 @@ describe("registerUpdaterIpc", () => {
 
     await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent());
     await handlers.get(UPDATER_IPC_CHANNELS.DOWNLOAD_UPDATE)!(makeEvent());
+    const deferredInstall = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: false });
+    expect(deferredInstall.success).toBe(true);
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+
     const installResult = await handlers.get(UPDATER_IPC_CHANNELS.INSTALL_UPDATE)!(makeEvent(), { restartNow: true });
     expect(installResult.success).toBe(false);
     expect(installResult.error).toMatch(/interview session/i);
@@ -362,7 +407,7 @@ describe("registerUpdaterIpc", () => {
 
     const result = await handlers.get(UPDATER_IPC_CHANNELS.SET_CHANNEL)!(makeEvent(), { channel: "beta" });
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/HTTPS/);
+    expect(result.error).toMatch(/update source address is invalid/i);
     expect(updater.channel).toBe("latest");
     expect(store.get("channel", "stable")).toBe("stable");
   });
@@ -524,7 +569,91 @@ describe("registerUpdaterIpc", () => {
     expect(installed.state).toBe("installed");
     expect(installed.currentVersion).toBe("0.5.8");
     expect(relaunchedUpdater.autoInstallOnAppQuit).toBe(false);
+    expect(settings.get("pendingInstallVersion", null)).toBe(null);
     relaunchedCleanup();
+  });
+
+  it("recovers a pending install after an interrupted restart and confirms only the installed version", async () => {
+    const settings = makeStore({
+      downloadedVersion: "0.5.8",
+      downloadedChannel: "stable",
+      installOnQuit: true,
+      pendingInstallVersion: "0.5.8",
+    });
+    const interruptedUpdater = new MockUpdater();
+    const interruptedHandlers = makeIpcMain();
+    const interruptedCleanup = registerUpdaterIpc({
+      mainWindow: makeWindow().window,
+      ipcMain: interruptedHandlers.ipcMain,
+      updater: interruptedUpdater,
+      settingsStore: settings,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+    const interrupted = await interruptedHandlers.handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(interrupted).toMatchObject({
+      state: "downloaded",
+      latestVersion: "0.5.8",
+      installOnQuit: true,
+      error: expect.stringMatching(/previous installation did not complete/i),
+    });
+    expect(interruptedUpdater.quitAndInstall).not.toHaveBeenCalled();
+    interruptedCleanup();
+
+    const relaunchedUpdater = new MockUpdater();
+    const relaunchedHandlers = makeIpcMain();
+    const relaunchedCleanup = registerUpdaterIpc({
+      mainWindow: makeWindow().window,
+      ipcMain: relaunchedHandlers.ipcMain,
+      updater: relaunchedUpdater,
+      settingsStore: settings,
+      appVersion: "0.5.8",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+    const installed = await relaunchedHandlers.handlers.get(UPDATER_IPC_CHANNELS.GET_STATUS)!(makeEvent());
+    expect(installed).toMatchObject({ state: "installed", currentVersion: "0.5.8" });
+    expect(settings.get("pendingInstallVersion", null)).toBe(null);
+    expect(settings.get("downloadedVersion", null)).toBe(null);
+    expect(relaunchedUpdater.quitAndInstall).not.toHaveBeenCalled();
+    relaunchedCleanup();
+  });
+
+  it("clears a queued install when the update feed confirms the release is no longer available", async () => {
+    const settings = makeStore({
+      downloadedVersion: "0.5.8",
+      downloadedChannel: "stable",
+      pendingInstallVersion: "0.5.8",
+      installOnQuit: true,
+    });
+    const updater = new MockUpdater();
+    const { ipcMain, handlers } = makeIpcMain();
+    const { window } = makeWindow();
+    updater.checkForUpdates.mockResolvedValue({
+      isUpdateAvailable: false,
+      updateInfo: { version: "0.5.7", files: [] },
+    });
+
+    registerUpdaterIpc({
+      mainWindow: window,
+      ipcMain,
+      updater,
+      settingsStore: settings,
+      appVersion: "0.5.7",
+      isPackaged: false,
+      platform: "win32",
+      env: {},
+    });
+
+    const result = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(), { force: true });
+
+    expect(result).toMatchObject({ success: true, data: { hasUpdate: false } });
+    expect(settings.get("pendingInstallVersion", null)).toBe(null);
+    expect(settings.get("installOnQuit", false)).toBe(false);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
   });
 
   it("bounds a hung startup check and prevents overlapping updater checks", async () => {
@@ -548,7 +677,7 @@ describe("registerUpdaterIpc", () => {
       checkTimeoutMs: 5,
     });
     const timedOut = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(), { force: true });
-    expect(timedOut).toMatchObject({ success: false, error: expect.stringMatching(/timed out/i) });
+    expect(timedOut).toMatchObject({ success: false, error: expect.stringMatching(/too long to respond/i) });
     const duplicate = await handlers.get(UPDATER_IPC_CHANNELS.CHECK_FOR_UPDATES)!(makeEvent(), { force: true });
     expect(duplicate.error).toMatch(/still finishing/i);
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);

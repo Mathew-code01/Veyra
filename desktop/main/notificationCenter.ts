@@ -166,6 +166,26 @@ export class NotificationCenter {
     });
   }
 
+  public publishUpdateFailure(
+    version: string,
+    stage: "check" | "download" | "install",
+    message: string,
+  ): DesktopNotificationRecord | undefined {
+    const title =
+      stage === "check"
+        ? "VEYRA couldn't check for an update"
+        : stage === "download"
+          ? "VEYRA couldn't download the update"
+          : "VEYRA couldn't start the update installer";
+    return this.publish({
+      dedupeKey: `update-failed:${version}:${stage}`,
+      category: "update",
+      title,
+      body: message,
+      action: "updates",
+    });
+  }
+
   private markAsRead(notificationId: string): void {
     const history = this.readHistory();
     const updated = history.map((notification) =>
