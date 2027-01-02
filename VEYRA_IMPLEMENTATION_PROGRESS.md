@@ -556,6 +556,41 @@ Next: verify the Windows packaged application and actual dialog/overlay
 behaviour in an authorized test environment, then continue onboarding and
 crash-recovery work without persisting secrets.
 
+## Desktop continuation — atomic onboarding progress recovery (2027-01-02)
+
+Repository state was rechecked before this increment. Desktop is on
+`feat/desktop-premium-experience` at `a0b4dd6`; the prior provider shutdown
+commit is present on its remote and the branch was synchronized. Website
+remains on `review/homepage-interview-demo` at `2abf7b2`, one commit ahead and
+five behind `origin/feat/homepage-premium-refinement`, with existing changes
+preserved. Platform remains on `fix/device-register-runtime` at `afe86a8`,
+synchronized. This increment changes Desktop and this roadmap only; the
+Website Download page was not changed.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Onboarding now persists step and selected AI modes together as one
+  versioned local-storage record. The write excludes credentials, passwords,
+  authentication state, personal interview content, and provider responses.
+- Existing split step/mode draft keys are migrated into the new record, with
+  invalid mode values discarded. Completed onboarding clears its draft only
+  after mode preferences and the completion marker have been written.
+- If draft storage fails, onboarding displays an explanation instead of
+  silently implying progress is recoverable. If completion storage fails,
+  setup remains incomplete and the user can retry; VEYRA does not navigate
+  away claiming setup completed.
+- Focused storage tests — PASS, 1 file / 7 tests; Desktop typecheck — PASS;
+  changed-file ESLint — PASS; the new test's Prettier check and
+  `git diff --check` — PASS.
+- Restart recovery has been verified at the storage-function level only.
+  No packaged Electron restart, storage-corruption recovery in the running
+  app, or forced-shutdown test was performed. Provider draft forms,
+  authentication flow state, general unsaved forms, and crash recovery remain
+  unimplemented.
+
+The next increment remains actual packaged Windows lifecycle verification;
+crash recovery and user-visible unsaved-change protection remain outstanding.
+
 Semantic paraphrase retrieval, additional interview archetypes, and live
 verification remain outstanding. Original Download-page refinement files
 remain **BLOCKED — awaiting user upload**.
