@@ -625,3 +625,45 @@ Existing unrelated Desktop working-tree changes remain untouched.
   interview strategies remain **NOT STARTED** in this increment.
 - The Website and Platform were not changed. Original Download-page refinement
   files remain **BLOCKED — awaiting user upload**. No release or deployment.
+
+## Desktop continuation — notification foundation (2027-01-02)
+
+Desktop branch: `feat/desktop-premium-experience`, starting HEAD `500c426`
+(`feat: persist onboarding progress safely`), tracking
+`origin/feat/desktop-premium-experience`. Existing unrelated worktree changes
+were preserved.
+
+**Status: IMPLEMENTED — NOT LIVE VERIFIED.**
+
+- Added a main-process notification center backed by `electron-store`, with
+  bounded persistent history, update-version deduplication, read/dismiss state,
+  preferences, and native-notification gating based on support, preference,
+  and whether the app window is foregrounded.
+- Added sender-validated notification IPC and a typed preload API. The header
+  notification panel displays history and unread state, supports dismissal,
+  and routes update actions to Update settings.
+- The updater's real `update-downloaded` event publishes the update-ready
+  notification. Existing update status remains authoritative; this change does
+  not install an update automatically or claim one was installed.
+- Added desktop and update notification preference controls. Electron does
+  not expose Windows notification authorization status; VEYRA now reports it
+  as unknown when native notifications are supported and points users to
+  Windows Settings rather than claiming permission was granted. Native toast
+  delivery and OS policy still require packaged Windows verification.
+- Focused notification-center and updater tests: 2 files / 20 tests passed.
+  Changed-file ESLint completed with 0 errors and one
+  `usePlatformPermissions` dependency warning. Direct `tsc --noEmit` checks
+  passed for both `tsconfig.desktop.json` and `tsconfig.client.json`.
+  `npm run build:client` and `npm run build:electron` passed. The root
+  `npm run typecheck` build did not finish within eight minutes and was
+  stopped; do not treat it as a pass. The renderer build reports its existing
+  large JavaScript-chunk warning.
+- No packaged Windows build, native toast, real update feed, installer launch,
+  next-launch update application, active interview, or real OS permission
+  state was verified. The current updater's Install later control continues
+  to use `electron-updater` install-on-quit; next-launch/NSIS behavior remains
+  **BLOCKED — requires packaged Windows verification**.
+- Notification history currently focuses on update-ready events. Additional
+  event categories, background failure alerts, next-launch update recovery,
+  unsaved-change/authentication/crash recovery, and application-wide error
+  communication remain **NOT STARTED**.
