@@ -719,3 +719,29 @@ were preserved.
   Broader non-update notifications, unsaved-form protection, authentication
   transaction protection, crash recovery, and application-wide error
   classification remain outstanding.
+
+## Desktop continuation — packaged Windows retry (2027-01-02)
+
+Desktop branch: `feat/desktop-premium-experience`, HEAD `6a980ed`.
+The existing Desktop worktree changes were preserved.
+
+**Status: BLOCKED — PACKAGED WINDOWS VERIFICATION.**
+
+- Retried electron-builder 26.15.3 on Windows 10.0.19045 with the existing
+  `electron-builder.yml`, Electron 39.8.10, and publishing disabled. Output was
+  isolated under `%LOCALAPPDATA%\Temp\veyra-package-verify-6a980ed`; the
+  existing `dist` directory was not used.
+- The last useful builder output was dependency discovery and its duplicate
+  dependency-reference summary. The build made no further observable progress
+  for more than eight minutes and was stopped.
+- The isolated output contains Electron's bootstrap executable only. No
+  `resources\app.asar`, VEYRA executable, NSIS installer, or portable package
+  was produced. No packaged runtime or update installation was tested.
+- The underlying cause is still **unconfirmed**. Dependency discovery remains
+  the observed stalled phase; do not treat the duplicate-reference log as a
+  proven cause or work around it by omitting required production dependencies.
+- Next: profile the collector's dependency traversal and file resolution with
+  bounded instrumentation, then retry to a fresh isolated output directory.
+  Until a package is produced and tested, native notification delivery,
+  deferred install-on-quit, and next-launch version confirmation remain
+  **BLOCKED — NOT LIVE VERIFIED**.
