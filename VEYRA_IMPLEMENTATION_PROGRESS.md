@@ -650,20 +650,28 @@ were preserved.
   as unknown when native notifications are supported and points users to
   Windows Settings rather than claiming permission was granted. Native toast
   delivery and OS policy still require packaged Windows verification.
-- Focused notification-center and updater tests: 2 files / 20 tests passed.
+- Focused notification permission, center, and updater tests: 3 files /
+  21 tests passed.
   Changed-file ESLint completed with 0 errors and one
   `usePlatformPermissions` dependency warning. Direct `tsc --noEmit` checks
   passed for both `tsconfig.desktop.json` and `tsconfig.client.json`.
   `npm run build:client` and `npm run build:electron` passed. The root
   `npm run typecheck` build did not finish within eight minutes and was
-  stopped; do not treat it as a pass. The renderer build reports its existing
-  large JavaScript-chunk warning.
-- No packaged Windows build, native toast, real update feed, installer launch,
-  next-launch update application, active interview, or real OS permission
-  state was verified. The current updater's Install later control continues
-  to use `electron-updater` install-on-quit; next-launch/NSIS behavior remains
-  **BLOCKED — requires packaged Windows verification**.
+  stopped; the direct desktop and client `tsc --noEmit` checks passed instead.
+  The renderer build reports its existing large JavaScript-chunk warning.
+- Windows packaging was attempted with electron-builder and `--publish never`.
+  It stalled at dependency discovery before producing `VEYRA.exe` or an
+  installer and was stopped; packaged Windows verification is
+  **BLOCKED — package build did not complete**. No native toast, real update
+  feed, installer launch, next-launch update application, active interview,
+  or real OS permission state was verified. The current updater's Install
+  later control continues to use `electron-updater` install-on-quit;
+  next-launch/NSIS behavior remains **BLOCKED — requires packaged Windows
+  verification**.
 - Notification history currently focuses on update-ready events. Additional
   event categories, background failure alerts, next-launch update recovery,
   unsaved-change/authentication/crash recovery, and application-wide error
   communication remain **NOT STARTED**.
+- The OS does not expose a reliable notification authorization query through
+  Electron on Windows. The permission IPC now reports `unknown` rather than
+  equating Electron notification support with authorization.
